@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""impossible-log: an append-only log of tasks an automated worker could not finish, so they can be retried later.
+
+  impossible-log add --task TITLE --prompt TEXT --check COMMAND --output TEXT [--context TEXT] [--dir REPO] [--file LOG.md]
+  impossible-log rerun N --model NAME --result TEXT [--file LOG.md]
+  impossible-log list [--file LOG.md]
+
+Each entry keeps the literal prompt, the git commit the work started from (HEAD of --dir), the check that failed and its
+output. Known secret patterns are scrubbed; if something that still looks like a secret remains after scrubbing, the entry
+is REFUSED (exit 2) and nothing is written. Entries are only ever added; "rerun" appends to the "Reruns" line of entry N.
+Default file: ./IMPOSSIBLE.md (or $IMPOSSIBLE_LOG).
+"""
+import argparse, datetime as dt, os, re, subprocess, sys
+sys.dont_write_bytecode = True
+
+SECRETS = [
+    r"sk-[A-Za-z0-9_\-]{16,}", r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[abp]-[A-Za-z0-9\-]{10,}",
+    r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
+    r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}", r"(?i)(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S+",
+]
+SUSPICIOUS = re.compile(r"\b(?=[A-Za-z0-9_\-+/]*\d)(?=[A-Za-z0-9_\-+/]*[A-Za-z])[A-Za-z0-9_\-+/]{40,}={0,2}")
+
+
+def scrub(text):
+    for pat in SECRETS:
+        text = re.sub(pat, lambda m: "[REDACTED]" if not m.group(0).lower().startswith(("password", "passwd", "secret", "token", "api")) else re.split(r"[=:]", m.group(0), 1)[0] + "=[REDACTED]", text)
+    return text
+
+
+def looks_secret(text):
+    return bool(SUSPICIOUS.search(text))
+
+
+def log_path(a):
+    return a.file or os.environ.get("IMPOSSIBLE_LOG") or "IMPOSSIBLE.md"
+
+
+def entries(text):
+    return re.findall(r"^## #(\d+) ", text, re.M)
+
+
+def head_commit(repo):
+    r = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else "(not a git repository)"
+
+
+def cmd_add(a):
+    fields = {k: scrub(getattr(a, k) or "") for k in ("task", "prompt", "check", "output", "context")}
+    if any(looks_secret(v) for v in fields.values()):
+        print("refused: something that still looks like a secret remains after scrubbing; remove it and retry", file=sys.stderr)
+        return 2
+    path = log_path(a)
+    text = open(path).read() if os.path.exists(path) else "# Tasks not completed\n\nAppend-only log. Retry them when a new model or tool is available.\n"
+    n = max([int(x) for x in entries(text)] + [0]) + 1
+    entry = ("\n## #%d %s (%s)\n- Date: %s\n- Base commit: %s\n- Prompt:\n\n```text\n%s\n```\n- Check that failed: `%s`\n- Output:\n\n```text\n%s\n```\n%s- Reruns: none\n"
+             % (n, fields["task"], dt.date.today().isoformat(), dt.datetime.now().isoformat(timespec="seconds"), head_commit(a.dir),
+                fields["prompt"], fields["check"], fields["output"][-4000:], ("- Context: %s\n" % fields["context"]) if fields["context"] else ""))
+    with open(path, "w" if not os.path.exists(path) else "a") as fh:
+        fh.write(text + entry if not os.path.exists(path) else entry)
+    print("entry #%d added to %s" % (n, path))
+    return 0
+
+
+def cmd_rerun(a):
+    path = log_path(a)
+    if not os.path.exists(path):
+        print("error: no log at %s" % path, file=sys.stderr); return 2
+    text = open(path).read()
+    if str(a.n) not in entries(text):
+        print("error: no entry #%d" % a.n, file=sys.stderr); return 2
+    result = scrub(a.result)
+    if looks_secret(result) or looks_secret(a.model):
+        print("refused: the result still looks like it contains a secret", file=sys.stderr); return 2
+    start = re.search(r"^## #%d " % a.n, text, re.M).start()
+    nxt = re.search(r"^## #\d+ ", text[start + 1:], re.M)
+    end = start + 1 + nxt.start() if nxt else len(text)
+    block = text[start:end]
+    add = "%s %s: %s" % (dt.date.today().isoformat(), a.model, " ".join(result.split())[:300])
+    block = re.sub(r"^- Reruns: none$", "- Reruns: " + add, block, flags=re.M) if "- Reruns: none" in block else re.sub(r"^(- Reruns: .*)$", lambda m: m.group(1) + " | " + add, block, flags=re.M)
+    with open(path, "w") as fh:
+        fh.write(text[:start] + block + text[end:])
+    print("rerun recorded for #%d" % a.n)
+    return 0
+
+
+def cmd_list(a):
+    path = log_path(a)
+    if not os.path.exists(path):
+        print("(no log yet)"); return 0
+    for m in re.finditer(r"^## #(\d+) (.*)$", open(path).read(), re.M):
+        print("#%s %s" % (m.group(1), m.group(2)))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="impossible-log", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    s = sp.add_parser("add")
+    for k in ("task", "prompt", "check", "output"):
+        s.add_argument("--" + k, required=True)
+    s.add_argument("--context"); s.add_argument("--dir", default="."); s.add_argument("--file")
+    s.set_defaults(fn=cmd_add)
+    s = sp.add_parser("rerun"); s.add_argument("n", type=int); s.add_argument("--model", required=True); s.add_argument("--result", required=True); s.add_argument("--file")
+    s.set_defaults(fn=cmd_rerun)
+    s = sp.add_parser("list"); s.add_argument("--file"); s.set_defaults(fn=cmd_list)
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

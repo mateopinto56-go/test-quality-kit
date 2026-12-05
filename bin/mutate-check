@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""mutate-check: does your test command actually protect each rule? Mutation testing for checkers.
+
+  mutate-check CONFIG.json [--only NAME] [--json] [--keep]
+
+CONFIG.json:
+  {"command": "python3 -m unittest discover -s tests",     # the test command; exit 0 = tests pass
+   "cwd": ".",                                              # project folder (default: the config's folder)
+   "timeout": 120,                                          # seconds per run (a timeout counts as "killed")
+   "mutants": [{"name": "flip-plus", "file": "src/calc.py", "find": "a + b", "replace": "a - b", "all": false}]}
+
+Each mutant is applied to a COPY of the project (your files are never touched). The baseline must pass first.
+A mutant is KILLED when the command fails (the tests noticed the change) and SURVIVES when it still passes
+(the tests do not protect that rule). A mutant whose "find" text does not exist is an error. "file" must be relative and stay inside the project\n(absolute paths and ".." are a configuration error, exit 2). The command runs with shell=True; on timeout its whole process group is killed.
+Exit codes: 0 every mutant killed, 1 at least one survivor, 2 setup error (bad config, failing baseline, missing text).
+"""
+import argparse, json, os, shutil, signal, subprocess, sys, tempfile
+sys.dont_write_bytecode = True
+
+IGNORE = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache")
+
+
+def run_command(cmd, cwd, timeout):
+    """Run the command through the shell in its own process group; on timeout kill the whole group."""
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.wait()
+        return 124
+
+
+def inside(work, rel):
+    """Resolved path of rel under work, or None when it is absolute or escapes work (.., symlinks)."""
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel):
+        return None
+    root = os.path.realpath(work)
+    target = os.path.realpath(os.path.join(root, rel))
+    return target if target.startswith(root + os.sep) else None
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="mutate-check", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("config")
+    ap.add_argument("--only")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--keep", action="store_true", help="keep the temporary copies (for debugging)")
+    a = ap.parse_args(argv)
+    try:
+        with open(a.config) as fh:
+            cfg = json.load(fh)
+        command, mutants = cfg["command"], cfg["mutants"]
+    except (OSError, ValueError, KeyError) as e:
+        print("error: bad config: %s" % e, file=sys.stderr)
+        return 2
+    base = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(a.config)), cfg.get("cwd", ".")))
+    timeout = cfg.get("timeout", 120)
+    if run_command(command, base, timeout) != 0:
+        print("error: the baseline fails; fix the tests before mutating", file=sys.stderr)
+        return 2
+    selected = [m for m in mutants if not a.only or m["name"] == a.only]
+    for m in selected:
+        if inside(base, m.get("file")) is None:
+            print("error: bad config: mutant %r: file must be a relative path inside the project (no absolute path, no ..)" % m.get("name"), file=sys.stderr)
+            return 2
+    results, setup_error = [], False
+    for m in selected:
+        tmp = tempfile.mkdtemp(prefix="mutate-")
+        try:
+            work = os.path.join(tmp, "p")
+            shutil.copytree(base, work, ignore=IGNORE)
+            target = inside(work, m["file"])
+            if target is None:
+                results.append({"name": m["name"], "status": "error", "reason": "file escapes the project: " + m["file"]}); setup_error = True
+                continue
+            try:
+                with open(target) as fh:
+                    text = fh.read()
+            except OSError:
+                results.append({"name": m["name"], "status": "error", "reason": "file not found: " + m["file"]}); setup_error = True
+                continue
+            if m["find"] not in text:
+                results.append({"name": m["name"], "status": "error", "reason": "text to mutate not found in " + m["file"]}); setup_error = True
+                continue
+            new = text.replace(m["find"], m["replace"]) if m.get("all") else text.replace(m["find"], m["replace"], 1)
+            with open(target, "w") as fh:
+                fh.write(new)
+            rc = run_command(command, work, timeout)
+            results.append({"name": m["name"], "status": "killed" if rc != 0 else "survived", "exit": rc})
+        finally:
+            if not a.keep:
+                shutil.rmtree(tmp, ignore_errors=True)
+    survivors = [r for r in results if r["status"] == "survived"]
+    if a.json:
+        print(json.dumps({"results": results, "survivors": len(survivors)}, indent=2))
+    else:
+        for r in results:
+            print("%-9s %s%s" % (r["status"].upper(), r["name"], " (%s)" % r["reason"] if "reason" in r else ""))
+        print("%d mutant(s): %d killed, %d survived" % (len(results), sum(r["status"] == "killed" for r in results), len(survivors)))
+    if setup_error:
+        return 2
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

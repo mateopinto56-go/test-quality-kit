@@ -1,0 +1,9 @@
+{
+  "command": "python3 -m unittest discover -s tests",
+  "cwd": ".",
+  "timeout": 120,
+  "mutants": [
+    {"name": "plus-to-minus", "file": "src/calc.py", "find": "a + b", "replace": "a - b"},
+    {"name": "adult-boundary", "file": "src/calc.py", "find": ">= 18", "replace": "> 18"}
+  ]
+}

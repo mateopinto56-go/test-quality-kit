@@ -1,0 +1,245 @@
+import sys; sys.dont_write_bytecode = True
+import json, os, subprocess, tempfile, textwrap, unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent.parent / "bin"
+
+
+def tool(name, *args, cwd=None, env=None):
+    return subprocess.run([sys.executable, str(BIN / name), *map(str, args)], capture_output=True, text=True, cwd=cwd, env={**os.environ, **(env or {})}, timeout=120)
+
+
+def write(root, files):
+    for name, content in files.items():
+        p = Path(root) / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(textwrap.dedent(content))
+
+
+class MutateCheck(unittest.TestCase):
+    def project(self, tests):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"src/calc.py": "def add(a, b):\n    return a + b\n\ndef is_adult(age):\n    return age >= 18\n",
+                  "tests/test_calc.py": tests})
+        cfg = {"command": "python3 -m unittest discover -s tests", "timeout": 60, "mutants": [
+            {"name": "plus-to-minus", "file": "src/calc.py", "find": "a + b", "replace": "a - b"},
+            {"name": "boundary", "file": "src/calc.py", "find": ">= 18", "replace": "> 18"}]}
+        (d / "m.json").write_text(json.dumps(cfg))
+        return d
+
+    GOOD = "import sys; sys.path.insert(0, 'src')\nimport unittest\nfrom calc import add, is_adult\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2, 3), 5)\n    def test_age(self): self.assertTrue(is_adult(18)); self.assertFalse(is_adult(17))\nif __name__ == '__main__': unittest.main()\n"
+    WEAK = GOOD.replace("self.assertTrue(is_adult(18)); ", "")
+
+    def test_all_killed_exit_0(self):
+        d = self.project(self.GOOD)
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn("2 killed", r.stdout)
+
+    def test_survivor_exit_1_and_names_it(self):
+        d = self.project(self.WEAK)
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 1); self.assertRegex(r.stdout, r"SURVIVED\s+boundary"); self.assertIn("KILLED", r.stdout)
+
+    def test_original_files_are_never_touched(self):
+        d = self.project(self.WEAK)
+        before = (d / "src/calc.py").read_text()
+        tool("mutate-check", d / "m.json")
+        self.assertEqual((d / "src/calc.py").read_text(), before)
+
+    def test_failing_baseline_and_missing_text_are_setup_errors(self):
+        d = self.project(self.GOOD.replace("5)", "6)"))
+        self.assertEqual(tool("mutate-check", d / "m.json").returncode, 2)
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg["mutants"][0]["find"] = "no such text"
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 2); self.assertIn("not found", r.stdout)
+
+    def test_only_and_json(self):
+        d = self.project(self.WEAK)
+        r = tool("mutate-check", d / "m.json", "--only", "plus-to-minus", "--json")
+        data = json.loads(r.stdout)
+        self.assertEqual([x["name"] for x in data["results"]], ["plus-to-minus"]); self.assertEqual(r.returncode, 0)
+
+    def test_file_outside_the_project_is_a_config_error_and_original_untouched(self):
+        outside = Path(tempfile.mkdtemp()) / "victim.txt"; outside.write_text("keep me\n")
+        for bad in (str(outside), "../" + outside.parent.name + "/victim.txt", "../../../../../.." + str(outside), "src/../../x"):
+            d = self.project(self.GOOD)
+            cfg = json.loads((d / "m.json").read_text())
+            cfg["mutants"] = [{"name": "evil", "file": bad, "find": "keep", "replace": "gone"}]
+            (d / "m.json").write_text(json.dumps(cfg))
+            r = tool("mutate-check", d / "m.json")
+            self.assertEqual(r.returncode, 2, bad); self.assertIn("inside the project", r.stderr)
+            self.assertEqual(outside.read_text(), "keep me\n", bad)
+
+    def test_symlink_escape_is_refused(self):
+        outside = Path(tempfile.mkdtemp()) / "victim.txt"; outside.write_text("keep me\n")
+        d = self.project(self.GOOD)
+        os.symlink(outside, d / "src" / "link.txt")
+        cfg = json.loads((d / "m.json").read_text())
+        cfg["mutants"] = [{"name": "evil", "file": "src/link.txt", "find": "keep", "replace": "gone"}]
+        (d / "m.json").write_text(json.dumps(cfg))
+        self.assertEqual(tool("mutate-check", d / "m.json").returncode, 2)
+        self.assertEqual(outside.read_text(), "keep me\n")
+
+    def test_timeout_kills_process_group_and_temp_copy_is_removed(self):
+        import glob
+        before = set(glob.glob(tempfile.gettempdir() + "/mutate-*"))
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text())
+        cfg["command"] = "python3 -m unittest discover -s tests && if grep -q SLOWMARK src/calc.py; then sleep 3142 & sleep 3142; fi"
+        cfg["timeout"] = 3
+        cfg["mutants"] = [{"name": "slow", "file": "src/calc.py", "find": "a + b", "replace": "a + b  # SLOWMARK"}]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 0, r.stdout); self.assertIn("KILLED", r.stdout)
+        self.assertEqual(set(glob.glob(tempfile.gettempdir() + "/mutate-*")), before)
+        ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+        self.assertNotIn("sleep 3142", ps)
+
+    def test_bad_config(self):
+        bad = Path(tempfile.mkdtemp()) / "x.json"; bad.write_text("{}")
+        self.assertEqual(tool("mutate-check", bad).returncode, 2)
+
+
+class AffectedTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        write(self.d, {
+            "pkg/__init__.py": "", "pkg/core.py": "VALUE = 1\n", "pkg/util.py": "from . import core\n", "pkg/other.py": "X = 2\n",
+            "tests/test_core.py": "from pkg import core\n", "tests/test_util.py": "from pkg.util import *\n", "tests/test_other.py": "import pkg.other\n",
+            "tests/test_standalone.py": "import os\n", "requirements.txt": "x\n", "docs/readme.md": "x\n"})
+
+    def pick(self, *files, **kw):
+        r = tool("affected-tests", "--root", self.d, *files)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()
+
+    def test_direct_and_transitive_dependents(self):
+        self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_changed_test_file_is_selected_itself(self):
+        self.assertEqual(self.pick("tests/test_standalone.py"), ["tests/test_standalone.py"])
+
+    def test_unrelated_change_selects_nothing(self):
+        self.assertEqual(self.pick("docs/readme.md"), [])
+
+    def test_requirements_change_selects_all(self):
+        self.assertEqual(len(self.pick("requirements.txt")), 4)
+
+    def test_src_layout_and_relative_imports(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"src/lib/__init__.py": "", "src/lib/a.py": "A = 1\n", "src/lib/b.py": "from .a import A\n", "tests/test_b.py": "from lib import b\n"})
+        r = tool("affected-tests", "--root", d, "src/lib/a.py")
+        self.assertEqual(r.stdout.split(), ["tests/test_b.py"])
+
+    def test_since_reads_git_diff_and_untracked_files(self):
+        g = lambda *a: subprocess.run(["git", "-C", str(self.d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+        g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+        (self.d / "pkg/core.py").write_text("VALUE = 2\n")
+        self.assertEqual(self.pick("--since", "HEAD"), ["tests/test_core.py", "tests/test_util.py"])
+        (self.d / "pkg/new_mod.py").write_text("Z = 1\n")
+        self.assertIn("tests/test_core.py", self.pick("--since", "HEAD"))
+
+    def test_run_appends_selected_tests_and_returns_exit_code(self):
+        r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", "sh", "-c", 'echo "$@"; exit 3', "x")
+        self.assertEqual(r.returncode, 3); self.assertIn("tests/test_other.py", r.stdout)
+        r = tool("affected-tests", "--root", self.d, "docs/readme.md", "--run", "--", "false")
+        self.assertEqual(r.returncode, 0); self.assertIn("no affected tests", r.stdout)
+
+    def test_usage_error_and_list_all(self):
+        self.assertEqual(tool("affected-tests", "--root", self.d).returncode, 2)
+        self.assertEqual(len(tool("affected-tests", "--root", self.d, "--list-all").stdout.split()), 4)
+
+
+class TreeBoundedRun(unittest.TestCase):
+    def run_tbr(self, *args):
+        return tool("tree-bounded-run", *args)
+
+    def test_exit_code_log_and_tail(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        r = self.run_tbr("--log", log, "--tail", "10", "--", "sh", "-c", "seq 1 500; exit 3")
+        self.assertEqual(r.returncode, 3); self.assertIn("omitted", r.stdout); self.assertIn("exit=3", r.stdout)
+        self.assertIn("500", log.read_text())
+
+    def test_timeout_kills_the_tree(self):
+        r = self.run_tbr("--timeout", "1", "--", "sh", "-c", "sleep 3141 & sleep 3141")
+        self.assertEqual(r.returncode, 124)
+        ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+        self.assertNotIn("sleep 3141", ps)
+
+    def test_memory_cap_kills_a_grandchild(self):
+        code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
+        r = self.run_tbr("--max-mem-mb", "80", "--timeout", "60", "--poll", "0.1", "--", "sh", "-c", "%s -c \"%s\"" % (sys.executable, code))
+        self.assertEqual(r.returncode, 125, r.stdout)
+
+    def test_small_command_under_cap_succeeds(self):
+        self.assertEqual(self.run_tbr("--max-mem-mb", "500", "--", "true").returncode, 0)
+
+    def test_missing_command_is_usage_error(self):
+        self.assertEqual(self.run_tbr().returncode, 2)
+
+    def test_helpers(self):
+        sys.path.insert(0, str(BIN))
+        import importlib.machinery, importlib.util
+        loader = importlib.machinery.SourceFileLoader("tbr", str(BIN / "tree-bounded-run"))
+        spec = importlib.util.spec_from_loader("tbr", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+        table = {1: (0, 100), 2: (1, 2048), 3: (2, 2048), 4: (0, 999)}
+        self.assertEqual(sorted(m.tree_of(1, table)), [1, 2, 3])
+        self.assertAlmostEqual(m.tree_rss_mb(1, table), (100 + 2048 + 2048) / 1024.0)
+
+
+class ImpossibleLog(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp()); self.log = self.d / "IMPOSSIBLE.md"
+        subprocess.run(["git", "-C", str(self.d), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.d), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+
+    def add(self, **kw):
+        a = {"task": "Fix flaky test", "prompt": "Make the suite deterministic", "check": "pytest -q", "output": "1 failed"}
+        a.update(kw)
+        args = ["add", "--file", self.log, "--dir", self.d]
+        for k, v in a.items():
+            args += ["--" + k, v]
+        return tool("impossible-log", *args)
+
+    def test_add_records_commit_and_numbers_entries(self):
+        self.assertEqual(self.add().returncode, 0)
+        self.assertEqual(self.add(task="Second").returncode, 0)
+        text = self.log.read_text()
+        head = subprocess.run(["git", "-C", str(self.d), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.assertIn("## #1 Fix flaky test", text); self.assertIn("## #2 Second", text); self.assertIn("Base commit: " + head, text)
+        self.assertIn("Make the suite deterministic", text)
+
+    def test_known_secrets_are_scrubbed(self):
+        token = "gh" + "p_" + "a1B2" * 9
+        key = "sk" + "-" + "Zy9X" * 8
+        self.assertEqual(self.add(output="failed with %s and Authorization: Bearer abcdefghijklmnop1234 and password=hunter2" % token, prompt="use " + key).returncode, 0)
+        text = self.log.read_text()
+        for leaked in (token, key, "hunter2", "abcdefghijklmnop1234"):
+            self.assertNotIn(leaked, text)
+        self.assertIn("[REDACTED]", text)
+
+    def test_unknown_secret_shape_is_refused_and_nothing_written(self):
+        blob = "Q3" + "x7" * 25
+        r = self.add(output="value " + blob)
+        self.assertEqual(r.returncode, 2); self.assertFalse(self.log.exists())
+
+    def test_rerun_appends_and_never_deletes(self):
+        self.add(); self.add(task="Second")
+        self.assertEqual(tool("impossible-log", "rerun", "1", "--model", "model-x", "--result", "now passes", "--file", self.log).returncode, 0)
+        tool("impossible-log", "rerun", "1", "--model", "model-y", "--result", "still fails", "--file", self.log)
+        text = self.log.read_text()
+        self.assertIn("model-x: now passes | ", text); self.assertIn("model-y: still fails", text)
+        self.assertEqual(text.count("- Reruns: none"), 1)  # entry 2 untouched
+        self.assertIn("## #2 Second", text)
+        self.assertEqual(tool("impossible-log", "rerun", "9", "--model", "m", "--result", "r", "--file", self.log).returncode, 2)
+
+    def test_list(self):
+        self.add()
+        self.assertIn("#1 Fix flaky test", tool("impossible-log", "list", "--file", self.log).stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

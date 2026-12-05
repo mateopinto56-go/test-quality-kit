@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""affected-tests: pick only the Python test files that depend on what changed. Deterministic, no network.
+
+  affected-tests [--root DIR] [--since GIT_REF | FILE ...] [--all-on GLOB ...] [--list-all] [--run -- COMMAND ...]
+
+Builds the import graph of the project (static, with ast). A test file is affected when it is one of the changed
+files or when it imports, directly or through other project modules, a changed file. A changed non-Python file that
+matches --all-on (default: conftest.py, setup.cfg, pyproject.toml, requirements*.txt, tox.ini, pytest.ini) selects ALL tests.
+With --run the selected test files are appended to COMMAND (for example: --run -- python3 -m pytest -q).
+Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
+Limits: dynamic imports (importlib, __import__ with variables), plugins and data files are invisible to a static graph.
+Exit codes: 0 ok (with --run, the command's exit code), 2 usage error. Nothing selected prints nothing and exits 0.
+"""
+import argparse, ast, fnmatch, os, subprocess, sys
+sys.dont_write_bytecode = True
+
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", ".tox"}
+DEFAULT_ALL_ON = ["conftest.py", "setup.cfg", "pyproject.toml", "requirements*.txt", "tox.ini", "pytest.ini"]
+
+
+def py_files(root):
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not x.startswith(".")]
+        out += [os.path.relpath(os.path.join(d, f), root) for f in files if f.endswith(".py")]
+    return sorted(out)
+
+
+def module_names(rel, src_roots):
+    """Dotted names a file can be imported as."""
+    names = []
+    for sr in src_roots:
+        if sr and not rel.startswith(sr + os.sep):
+            continue
+        sub = rel[len(sr) + 1:] if sr else rel
+        parts = sub[:-3].split(os.sep)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        if parts:
+            names.append(".".join(parts))
+    return names
+
+
+def build_graph(root):
+    files = py_files(root)
+    src_roots = ["", "src"] if os.path.isdir(os.path.join(root, "src")) else [""]
+    by_module = {}
+    for f in files:
+        for n in module_names(f, src_roots):
+            by_module.setdefault(n, f)
+    graph = {f: set() for f in files}
+    for f in files:
+        try:
+            with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
+                tree = ast.parse(fh.read())
+        except SyntaxError:
+            continue
+        pkg_parts = (module_names(f, src_roots) or [""])[0].split(".")
+        if not f.endswith("__init__.py"):
+            pkg_parts = pkg_parts[:-1]
+        for node in ast.walk(tree):
+            wanted = []
+            if isinstance(node, ast.Import):
+                wanted = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    base = pkg_parts[: len(pkg_parts) - (node.level - 1)] if node.level > 1 else pkg_parts
+                    mod = ".".join(base + ([node.module] if node.module else []))
+                else:
+                    mod = node.module or ""
+                wanted = [mod] + [mod + "." + a.name if mod else a.name for a in node.names]
+            for w in wanted:
+                parts = w.split(".")
+                for i in range(1, len(parts) + 1):
+                    target = by_module.get(".".join(parts[:i]))
+                    if target and target != f:
+                        graph[f].add(target)
+    return files, graph
+
+
+def is_test(rel):
+    b = os.path.basename(rel)
+    return (b.startswith("test_") or b.endswith("_test.py")) and b.endswith(".py")
+
+
+def closure(graph, start):
+    seen, stack = set(), [start]
+    while stack:
+        for n in graph.get(stack.pop(), ()):
+            if n not in seen:
+                seen.add(n); stack.append(n)
+    return seen
+
+
+def select(root, changed, all_on):
+    files, graph = build_graph(root)
+    tests = [f for f in files if is_test(f)]
+    changed = [os.path.normpath(c) for c in changed]
+    for c in changed:
+        if not c.endswith(".py") and any(fnmatch.fnmatch(os.path.basename(c), g) for g in all_on):
+            return tests
+        if c.endswith(".py") and os.path.basename(c) == "conftest.py":
+            return tests
+    chset = set(changed)
+    return [t for t in tests if t in chset or closure(graph, t) & chset]
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    run_cmd = None
+    if "--run" in argv:
+        i = argv.index("--run")
+        run_cmd = [x for x in argv[i + 1:] if x != "--"] if argv[i + 1:i + 2] == ["--"] else argv[i + 1:]
+        argv = argv[:i]
+    ap = argparse.ArgumentParser(prog="affected-tests", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("files", nargs="*")
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--since")
+    ap.add_argument("--all-on", nargs="*", default=DEFAULT_ALL_ON)
+    ap.add_argument("--list-all", action="store_true")
+    a = ap.parse_args(argv)
+    root = os.path.abspath(a.root)
+    if a.list_all:
+        chosen = [f for f in py_files(root) if is_test(f)]
+    else:
+        changed = list(a.files)
+        if a.since:
+            r = subprocess.run(["git", "-C", root, "diff", "--name-only", a.since], capture_output=True, text=True)
+            if r.returncode != 0:
+                print("error: git diff failed: %s" % r.stderr.strip()[:200], file=sys.stderr)
+                return 2
+            changed += r.stdout.split()
+            u = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
+            changed += u.stdout.split()
+        if not changed:
+            ap.error("give changed files or --since REF")
+        chosen = select(root, changed, a.all_on)
+    if run_cmd is not None:
+        if not chosen:
+            print("no affected tests")
+            return 0
+        return subprocess.run(run_cmd + chosen, cwd=root).returncode
+    for t in chosen:
+        print(t)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

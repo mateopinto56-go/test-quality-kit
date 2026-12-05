@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""tree-bounded-run: run a command with a memory cap on its WHOLE process tree, a time limit and bounded output.
+
+  tree-bounded-run [--max-mem-mb 2048] [--timeout 600] [--tail 4000] [--log FILE] [--poll 0.2] -- COMMAND [ARGS...]
+
+The resident memory (RSS) of the command and all its descendants is summed every --poll seconds (from `ps`, macOS and
+Linux). If the total goes above --max-mem-mb, or the time limit passes, the whole tree gets SIGKILL. The full output goes
+to the log file; the console shows only the last --tail bytes and a final line "exit=<code> peak=<MB> log=<file>".
+Exit codes: the command's own; 124 time limit; 125 memory cap; 2 usage error. Truncated console output proves nothing:
+look at the exit code.
+Limit: sampling can miss a spike shorter than --poll; RSS counts shared pages once per process.
+"""
+import argparse, os, signal, subprocess, sys, tempfile, time
+sys.dont_write_bytecode = True
+
+
+def process_table():
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+    table = {}
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 3 and all(x.isdigit() for x in p):
+            table[int(p[0])] = (int(p[1]), int(p[2]))
+    return table
+
+
+def tree_of(root, table):
+    kids = {}
+    for pid, (ppid, _) in table.items():
+        kids.setdefault(ppid, []).append(pid)
+    out, stack = [], [root]
+    while stack:
+        n = stack.pop()
+        if n in table:
+            out.append(n)
+        stack.extend(kids.get(n, []))
+    return out
+
+
+def tree_rss_mb(root, table=None):
+    table = table or process_table()
+    return sum(table[p][1] for p in tree_of(root, table)) / 1024.0
+
+
+def kill_tree(root):
+    pids = tree_of(root, process_table())
+    try:
+        os.killpg(root, signal.SIGKILL)  # the command runs in its own process group
+    except (ProcessLookupError, PermissionError):
+        pass
+    for p in reversed(pids):  # children before parents, so nothing is orphaned out of view
+        try:
+            os.kill(p, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    for _ in range(3):
+        pids = tree_of(root, process_table())
+        if not pids:
+            return
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        time.sleep(0.05)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tree-bounded-run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--max-mem-mb", type=float, default=2048)
+    ap.add_argument("--timeout", type=float, default=600)
+    ap.add_argument("--tail", type=int, default=4000)
+    ap.add_argument("--log")
+    ap.add_argument("--poll", type=float, default=0.2)
+    ap.add_argument("command", nargs=argparse.REMAINDER)
+    a = ap.parse_args(argv)
+    cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not cmd:
+        ap.error("missing command")
+    if a.log:
+        log = a.log
+    else:
+        fd, log = tempfile.mkstemp(prefix="tree-bounded-run-", suffix=".log")
+        os.close(fd)
+    start, peak, code = time.time(), 0.0, None
+    with open(log, "wb") as fh:
+        child = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+        while child.poll() is None:
+            mb = tree_rss_mb(child.pid)
+            peak = max(peak, mb)
+            if mb > a.max_mem_mb:
+                kill_tree(child.pid); child.wait(); code = 125; break
+            if time.time() - start > a.timeout:
+                kill_tree(child.pid); child.wait(); code = 124; break
+            time.sleep(a.poll)
+        if code is None:
+            code = child.returncode if child.returncode >= 0 else 128 - child.returncode
+    with open(log, "rb") as fh:
+        data = fh.read()
+    if len(data) > a.tail:
+        sys.stdout.write("[... %d bytes omitted, see log ...]\n" % (len(data) - a.tail))
+    sys.stdout.write(data[-a.tail:].decode(errors="replace"))
+    print("\nexit=%d peak=%.0fMB log=%s" % (code, peak, log))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

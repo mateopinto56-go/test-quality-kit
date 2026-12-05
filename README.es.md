@@ -1,0 +1,51 @@
+[English](README.md) | Español
+
+# test-quality-kit
+
+Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python) para que una suite de pruebas sea confiable y barata de ejecutar, sobre todo cuando buena parte del código lo escriben procesos automáticos.
+
+| Herramienta | Qué hace |
+| --- | --- |
+| `bin/mutate-check` | Pruebas de mutación para cualquier comando de pruebas: aplica cada cambio listado a una **copia** del proyecto y exige que las pruebas fallen. Un mutante que sobrevive indica que las pruebas no protegen esa regla. |
+| `bin/affected-tests` | Elige solo los archivos de prueba de Python que dependen de lo que cambió (grafo estático de imports, `--since REF_GIT`) y puede ejecutarlos. |
+| `bin/tree-bounded-run` | Ejecuta un comando con tope de memoria sobre **todo su árbol de procesos**, límite de tiempo y salida acotada; la salida completa va a un registro. |
+| `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
+
+## Instalación
+
+```sh
+git clone <este repositorio> && cd test-quality-kit && chmod +x bin/*
+export PATH="$PWD/bin:$PATH"
+```
+
+Python 3.8+ y git. macOS o Linux (`tree-bounded-run` lee `ps`).
+
+## Ejemplos
+
+```sh
+mutate-check examples/mutants.example.json            # sale 1 si sobrevive un mutante
+affected-tests --since origin/main                     # lista los archivos de prueba afectados
+affected-tests --since origin/main --run -- python3 -m pytest -q
+tree-bounded-run --max-mem-mb 2048 --timeout 600 -- npm test
+impossible-log add --task "Flaky upload test" --prompt "Make it deterministic" --check "pytest -q" --output "1 failed"
+impossible-log rerun 1 --model model-x --result "passes now"
+```
+
+Los códigos de salida están en el `--help` de cada herramienta (`tree-bounded-run`: 124 límite de tiempo, 125 tope de memoria; `mutate-check`: 1 sobrevivientes, 2 error de configuración).
+
+## Límites
+
+- `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos.
+- `affected-tests` usa un grafo **estático**: los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI. Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas.
+- `tree-bounded-run` mide la memoria cada `--poll` segundos y puede perder un pico más corto; la memoria residente cuenta las páginas compartidas una vez por proceso.
+- `impossible-log` limpia formas conocidas de secretos y rechaza las entradas que aún parecen uno, pero no puede garantizar que no quede texto sensible: revisa las entradas antes de compartirlas.
+
+## Pruebas
+
+```sh
+bash tests/run.sh
+```
+
+## Licencia
+
+MIT, ver [LICENSE](LICENSE).
