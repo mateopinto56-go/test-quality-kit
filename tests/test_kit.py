@@ -221,6 +221,12 @@ class ImpossibleLog(unittest.TestCase):
             self.assertNotIn(leaked, text)
         self.assertIn("[REDACTED]", text)
 
+    def test_add_creates_missing_parent_folder_of_the_log(self):
+        self.log = self.d / "notes" / "deep" / "IMPOSSIBLE.md"
+        r = self.add()
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("## #1 Fix flaky test", self.log.read_text())
+
     def test_unknown_secret_shape_is_refused_and_nothing_written(self):
         blob = "Q3" + "x7" * 25
         r = self.add(output="value " + blob)
