@@ -152,6 +152,12 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(tool("affected-tests", "--root", self.d).returncode, 2)
         self.assertEqual(len(tool("affected-tests", "--root", self.d, "--list-all").stdout.split()), 4)
 
+    def test_run_keeps_a_double_dash_inside_the_command(self):
+        write(self.d, {"show.py": "import sys; print(sys.argv[1:])\n"})
+        r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", sys.executable, self.d / "show.py", "--", "-k", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), str(["--", "-k", "x", "tests/test_other.py"]))
+
 
 class TreeBoundedRun(unittest.TestCase):
     def run_tbr(self, *args):

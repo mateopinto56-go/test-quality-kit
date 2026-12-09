@@ -110,7 +110,7 @@ def main(argv=None):
     run_cmd = None
     if "--run" in argv:
         i = argv.index("--run")
-        run_cmd = [x for x in argv[i + 1:] if x != "--"] if argv[i + 1:i + 2] == ["--"] else argv[i + 1:]
+        run_cmd = argv[i + 2:] if argv[i + 1:i + 2] == ["--"] else argv[i + 1:]  # drop only the separator, keep any later --
         argv = argv[:i]
     ap = argparse.ArgumentParser(prog="affected-tests", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*")
