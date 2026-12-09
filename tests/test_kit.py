@@ -180,6 +180,12 @@ class TreeBoundedRun(unittest.TestCase):
     def test_missing_command_is_usage_error(self):
         self.assertEqual(self.run_tbr().returncode, 2)
 
+    def test_nonexistent_command_is_127_without_traceback(self):
+        r = self.run_tbr("--", "no-such-cmd-xyz")
+        self.assertEqual(r.returncode, 127); self.assertIn("exit=127", r.stdout)
+        self.assertIn("peak=0MB", r.stdout); self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("cannot run", r.stderr); self.assertIn("no-such-cmd-xyz", r.stderr)
+
     def test_helpers(self):
         sys.path.insert(0, str(BIN))
         import importlib.machinery, importlib.util
