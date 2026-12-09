@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 SECRETS = [
     r"sk-[A-Za-z0-9_\-]{16,}", r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[abp]-[A-Za-z0-9\-]{10,}",
     r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
-    r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}", r"(?i)(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S+",
+    r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}", r"""(?i)(password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)""",
 ]
 SUSPICIOUS = re.compile(r"\b(?=[A-Za-z0-9_\-+/]*\d)(?=[A-Za-z0-9_\-+/]*[A-Za-z])[A-Za-z0-9_\-+/]{40,}={0,2}")
 
