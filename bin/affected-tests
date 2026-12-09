@@ -123,6 +123,8 @@ def main(argv=None):
     if a.list_all:
         chosen = [f for f in py_files(root) if is_test(f)]
     else:
+        if not a.files and not a.since:
+            ap.error("give changed files or --since REF")
         changed = list(a.files)
         if a.since:
             r = subprocess.run(["git", "-C", root, "diff", "--name-only", a.since], capture_output=True, text=True)
@@ -132,8 +134,6 @@ def main(argv=None):
             changed += r.stdout.split()
             u = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
             changed += u.stdout.split()
-        if not changed:
-            ap.error("give changed files or --since REF")
         chosen = select(root, changed, a.all_on)
     if run_cmd is not None:
         if not chosen:
