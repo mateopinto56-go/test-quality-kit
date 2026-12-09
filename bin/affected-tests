@@ -8,10 +8,12 @@ files or when it imports, directly or through other project modules, a changed f
 matches --all-on (default: conftest.py, setup.cfg, pyproject.toml, requirements*.txt, tox.ini, pytest.ini) selects ALL tests.
 With --run the selected test files are appended to COMMAND (for example: --run -- python3 -m pytest -q).
 Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
+Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning.
 Limits: dynamic imports (importlib, __import__ with variables), plugins and data files are invisible to a static graph.
 Exit codes: 0 ok (with --run, the command's exit code), 2 usage error. Nothing selected prints nothing and exits 0.
 """
 import argparse, ast, fnmatch, os, subprocess, sys
+from pathlib import Path
 sys.dont_write_bytecode = True
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "build", "dist", ".tox"}
@@ -119,11 +121,24 @@ def main(argv=None):
     ap.add_argument("--all-on", nargs="*", default=DEFAULT_ALL_ON)
     ap.add_argument("--list-all", action="store_true")
     a = ap.parse_args(argv)
-    root = os.path.abspath(a.root)
+    root = os.path.realpath(a.root)
+    if not os.path.isdir(root):
+        ap.error(f"--root is not a directory: {root}")
     if a.list_all:
         chosen = [f for f in py_files(root) if is_test(f)]
     else:
-        changed = list(a.files)
+        changed = []
+        for name in a.files:
+            path = os.path.join(root, name)
+            if not os.path.lexists(path) and os.path.lexists(name):
+                path = name
+            candidate = Path(os.path.abspath(path))
+            if not candidate.is_relative_to(root):
+                candidate = Path(os.path.realpath(candidate))
+            try:
+                changed.append(str(candidate.relative_to(root)))
+            except ValueError:
+                print(f"warning: changed file is outside --root: {name}", file=sys.stderr)
         if a.since:
             r = subprocess.run(["git", "-C", root, "diff", "--name-only", a.since], capture_output=True, text=True)
             if r.returncode != 0:
@@ -132,7 +147,7 @@ def main(argv=None):
             changed += r.stdout.split()
             u = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
             changed += u.stdout.split()
-        if not changed:
+        if not changed and not a.files:
             ap.error("give changed files or --since REF")
         chosen = select(root, changed, a.all_on)
     if run_cmd is not None:
