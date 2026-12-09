@@ -221,6 +221,13 @@ class ImpossibleLog(unittest.TestCase):
             self.assertNotIn(leaked, text)
         self.assertIn("[REDACTED]", text)
 
+    def test_quoted_json_secret_values_are_scrubbed(self):
+        out = '{"password": "hunter2 and more", "api_key": "zz9top", \'token\': \'abc def\'}'
+        self.assertEqual(self.add(output=out).returncode, 0)
+        text = self.log.read_text()
+        for leaked in ("hunter2", "and more", "zz9top", "abc def"):
+            self.assertNotIn(leaked, text)
+
     def test_unknown_secret_shape_is_refused_and_nothing_written(self):
         blob = "Q3" + "x7" * 25
         r = self.add(output="value " + blob)
