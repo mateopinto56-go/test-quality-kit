@@ -55,6 +55,13 @@ class MutateCheck(unittest.TestCase):
         r = tool("mutate-check", d / "m.json")
         self.assertEqual(r.returncode, 2); self.assertIn("not found", r.stdout)
 
+    def test_dangling_symlink_in_project_does_not_crash(self):
+        d = self.project(self.GOOD)
+        os.symlink("nowhere", d / "dangling")
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr); self.assertIn("2 killed", r.stdout)
+
     def test_only_and_json(self):
         d = self.project(self.WEAK)
         r = tool("mutate-check", d / "m.json", "--only", "plus-to-minus", "--json")
