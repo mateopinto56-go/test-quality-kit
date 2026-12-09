@@ -6,11 +6,12 @@
 The resident memory (RSS) of the command and all its descendants is summed every --poll seconds (from `ps`, macOS and
 Linux). If the total goes above --max-mem-mb, or the time limit passes, the whole tree gets SIGKILL. The full output goes
 to the log file; the console shows only the last --tail bytes and a final line "exit=<code> peak=<MB> log=<file>".
-Exit codes: the command's own; 124 time limit; 125 memory cap; 2 usage error. Truncated console output proves nothing:
+Exit codes: the command's own; 124 time limit; 125 memory cap; 127 command not found;
+126 cannot execute (e.g. permission denied); 2 usage error. Truncated console output proves nothing:
 look at the exit code.
 Limit: sampling can miss a spike shorter than --poll; RSS counts shared pages once per process.
 """
-import argparse, os, signal, subprocess, sys, tempfile, time
+import argparse, os, shlex, signal, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 
 
@@ -85,18 +86,27 @@ def main(argv=None):
         fd, log = tempfile.mkstemp(prefix="tree-bounded-run-", suffix=".log")
         os.close(fd)
     start, peak, code = time.time(), 0.0, None
+    launch_error = None
     with open(log, "wb") as fh:
-        child = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
-        while child.poll() is None:
-            mb = tree_rss_mb(child.pid)
-            peak = max(peak, mb)
-            if mb > a.max_mem_mb:
-                kill_tree(child.pid); child.wait(); code = 125; break
-            if time.time() - start > a.timeout:
-                kill_tree(child.pid); child.wait(); code = 124; break
-            time.sleep(a.poll)
-        if code is None:
-            code = child.returncode if child.returncode >= 0 else 128 - child.returncode
+        try:
+            child = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+        except PermissionError as exc:
+            code, launch_error = 126, exc
+        except OSError as exc:
+            code, launch_error = 127, exc
+        if launch_error is None:
+            while child.poll() is None:
+                mb = tree_rss_mb(child.pid)
+                peak = max(peak, mb)
+                if mb > a.max_mem_mb:
+                    kill_tree(child.pid); child.wait(); code = 125; break
+                if time.time() - start > a.timeout:
+                    kill_tree(child.pid); child.wait(); code = 124; break
+                time.sleep(a.poll)
+            if code is None:
+                code = child.returncode if child.returncode >= 0 else 128 - child.returncode
+    if launch_error is not None:
+        print("tree-bounded-run: cannot run %s: %s" % (shlex.join(cmd), launch_error.strerror or launch_error), file=sys.stderr)
     with open(log, "rb") as fh:
         data = fh.read()
     shown = data[-a.tail:] if a.tail else b""  # data[-0:] would be the whole output
