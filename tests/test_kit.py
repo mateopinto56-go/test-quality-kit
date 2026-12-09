@@ -163,6 +163,20 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 3); self.assertIn("omitted", r.stdout); self.assertIn("exit=3", r.stdout)
         self.assertIn("500", log.read_text())
 
+    def test_tail_zero_shows_no_output_and_negative_tail_is_usage_error(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        r = self.run_tbr("--log", log, "--tail", "0", "--", "sh", "-c", "echo hidden-line")
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("hidden-line", r.stdout); self.assertIn("omitted", r.stdout)
+        self.assertIn("hidden-line", log.read_text())
+        self.assertEqual(self.run_tbr("--tail", "-1", "--", "true").returncode, 2)
+
+    def test_output_shorter_than_tail_is_shown_whole(self):
+        r = self.run_tbr("--tail", "15", "--", "sh", "-c", "printf 123456789")
+        self.assertNotIn("omitted", r.stdout); self.assertIn("123456789", r.stdout)
+        r = self.run_tbr("--", "sh", "-c", "seq 1 700")  # about 2.6 KB, under the default --tail 4000
+        self.assertNotIn("omitted", r.stdout); self.assertTrue(r.stdout.startswith("1\n2\n"), r.stdout[:40])
+
     def test_timeout_kills_the_tree(self):
         r = self.run_tbr("--timeout", "1", "--", "sh", "-c", "sleep 3141 & sleep 3141")
         self.assertEqual(r.returncode, 124)
