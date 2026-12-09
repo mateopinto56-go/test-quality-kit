@@ -228,6 +228,13 @@ class ImpossibleLog(unittest.TestCase):
         for leaked in ("hunter2", "and more", "zz9top", "abc def"):
             self.assertNotIn(leaked, text)
 
+    def test_unterminated_quote_does_not_swallow_following_lines(self):
+        out = 'token: "unterminated\nline2 visible\nline3 "q" end'
+        self.assertEqual(self.add(output=out).returncode, 0)
+        text = self.log.read_text()
+        self.assertNotIn("unterminated", text)
+        self.assertIn("line2 visible", text)
+
     def test_unknown_secret_shape_is_refused_and_nothing_written(self):
         blob = "Q3" + "x7" * 25
         r = self.add(output="value " + blob)
