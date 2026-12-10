@@ -53,7 +53,7 @@ def build_graph(root):
         try:
             with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
                 tree = ast.parse(fh.read())
-        except SyntaxError:
+        except (SyntaxError, OSError):
             continue
         pkg_parts = (module_names(f, src_roots) or [""])[0].split(".")
         if not f.endswith("__init__.py"):
