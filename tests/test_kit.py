@@ -149,6 +149,13 @@ class AffectedTests(unittest.TestCase):
         (self.d / "pkg/new_mod.py").write_text("Z = 1\n")
         self.assertIn("tests/test_core.py", self.pick("--since", "HEAD"))
 
+    def test_since_on_clean_tree_selects_nothing_and_exits_0(self):
+        g = lambda *a: subprocess.run(["git", "-C", str(self.d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+        g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+        r = tool("affected-tests", "--root", self.d, "--since", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+
     def test_run_appends_selected_tests_and_returns_exit_code(self):
         r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", "sh", "-c", 'echo "$@"; exit 3', "x")
         self.assertEqual(r.returncode, 3); self.assertIn("tests/test_other.py", r.stdout)
