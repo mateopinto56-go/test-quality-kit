@@ -143,6 +143,14 @@ class AffectedTests(unittest.TestCase):
     def test_requirements_change_selects_all(self):
         self.assertEqual(len(self.pick("requirements.txt")), 4)
 
+    def test_import_of_a_sibling_module_in_the_same_folder(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"src/lib.py": "A = 1\n", "tests/helpers.py": "import lib\n", "tests/test_a.py": "import helpers\n", "tests/test_b.py": "import os\n"})
+        r = tool("affected-tests", "--root", d, "tests/helpers.py")
+        self.assertEqual(r.stdout.split(), ["tests/test_a.py"])
+        r = tool("affected-tests", "--root", d, "src/lib.py")
+        self.assertEqual(r.stdout.split(), ["tests/test_a.py"])
+
     def test_src_layout_and_relative_imports(self):
         d = Path(tempfile.mkdtemp())
         write(d, {"src/lib/__init__.py": "", "src/lib/a.py": "A = 1\n", "src/lib/b.py": "from .a import A\n", "tests/test_b.py": "from lib import b\n"})
