@@ -58,6 +58,9 @@ def main(argv=None):
         print("error: bad config: %s" % e, file=sys.stderr)
         return 2
     base = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(a.config)), cfg.get("cwd", ".")))
+    if not os.path.isdir(base):
+        print("error: bad config: cwd is not a directory: %s" % base, file=sys.stderr)
+        return 2
     timeout = cfg.get("timeout", 120)
     if run_command(command, base, timeout) != 0:
         print("error: the baseline fails; fix the tests before mutating", file=sys.stderr)
