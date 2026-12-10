@@ -72,7 +72,7 @@ def main(argv=None):
         tmp = tempfile.mkdtemp(prefix="mutate-")
         try:
             work = os.path.join(tmp, "p")
-            shutil.copytree(base, work, ignore=IGNORE)
+            shutil.copytree(base, work, ignore=IGNORE, ignore_dangling_symlinks=True)
             target = inside(work, m["file"])
             if target is None:
                 results.append({"name": m["name"], "status": "error", "reason": "file escapes the project: " + m["file"]}); setup_error = True
