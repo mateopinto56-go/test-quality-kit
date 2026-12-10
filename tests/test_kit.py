@@ -108,6 +108,14 @@ class MutateCheck(unittest.TestCase):
         bad = Path(tempfile.mkdtemp()) / "x.json"; bad.write_text("{}")
         self.assertEqual(tool("mutate-check", bad).returncode, 2)
 
+    def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
+        d = Path(tempfile.mkdtemp())
+        cfg = {"command": "true", "cwd": "does-not-exist", "timeout": 60, "mutants": []}
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
 
 class AffectedTests(unittest.TestCase):
     def setUp(self):
