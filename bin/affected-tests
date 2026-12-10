@@ -41,6 +41,10 @@ def module_names(rel, src_roots):
     return names
 
 
+def node_level(node):
+    return getattr(node, "level", 0)
+
+
 def build_graph(root):
     files = py_files(root)
     src_roots = ["", "src"] if os.path.isdir(os.path.join(root, "src")) else [""]
@@ -49,6 +53,7 @@ def build_graph(root):
         for n in module_names(f, src_roots):
             by_module.setdefault(n, f)
     graph = {f: set() for f in files}
+    fileset = set(files)
     for f in files:
         try:
             with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
@@ -73,6 +78,10 @@ def build_graph(root):
                 parts = w.split(".")
                 for i in range(1, len(parts) + 1):
                     target = by_module.get(".".join(parts[:i]))
+                    if not target and not node_level(node):
+                        # a module next to the importing file (pytest rootdir/script-dir imports such as "import helpers")
+                        base = os.path.join(os.path.dirname(f), *parts[:i])
+                        target = next((c for c in (base + ".py", os.path.join(base, "__init__.py")) if c in fileset), None)
                     if target and target != f:
                         graph[f].add(target)
     return files, graph
