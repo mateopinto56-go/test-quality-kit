@@ -118,13 +118,34 @@ class AffectedTests(unittest.TestCase):
             "tests/test_standalone.py": "import os\n", "requirements.txt": "x\n", "docs/readme.md": "x\n"})
 
     def pick(self, *files, **kw):
-        r = tool("affected-tests", "--root", self.d, *files)
+        r = tool("affected-tests", "--root", self.d, *files, **kw)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.split()
 
     def test_direct_and_transitive_dependents(self):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_changed_paths_are_normalized_to_the_project_root(self):
+        expected = ["tests/test_core.py", "tests/test_util.py"]
+        for path in ("pkg/core.py", self.d.name + "/pkg/core.py", self.d / "pkg/core.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.pick(path, cwd=self.d.parent), expected)
+
+    def test_missing_project_root_is_a_usage_error(self):
+        root = self.d / "missing"
+        r = tool("affected-tests", "--root", root, "pkg/core.py")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(str(root), r.stderr)
+
+    def test_outside_paths_warn_and_do_not_select_all_tests(self):
+        with tempfile.TemporaryDirectory() as outside:
+            config = Path(outside) / "requirements.txt"
+            r = tool("affected-tests", "--root", self.d, config, "pkg/other.py")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("outside", r.stderr)
+        self.assertIn(str(config), r.stderr)
+        self.assertEqual(r.stdout.split(), ["tests/test_other.py"])
 
     def test_changed_test_file_is_selected_itself(self):
         self.assertEqual(self.pick("tests/test_standalone.py"), ["tests/test_standalone.py"])
