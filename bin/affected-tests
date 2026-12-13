@@ -41,6 +41,10 @@ def module_names(rel, src_roots):
     return names
 
 
+def node_level(node):
+    return getattr(node, "level", 0)
+
+
 def build_graph(root):
     files = py_files(root)
     src_roots = ["", "src"] if os.path.isdir(os.path.join(root, "src")) else [""]
@@ -49,11 +53,12 @@ def build_graph(root):
         for n in module_names(f, src_roots):
             by_module.setdefault(n, f)
     graph = {f: set() for f in files}
+    fileset = set(files)
     for f in files:
         try:
             with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
                 tree = ast.parse(fh.read())
-        except SyntaxError:
+        except (SyntaxError, OSError):
             continue
         pkg_parts = (module_names(f, src_roots) or [""])[0].split(".")
         if not f.endswith("__init__.py"):
@@ -73,6 +78,10 @@ def build_graph(root):
                 parts = w.split(".")
                 for i in range(1, len(parts) + 1):
                     target = by_module.get(".".join(parts[:i]))
+                    if not target and not node_level(node):
+                        # a module next to the importing file (pytest rootdir/script-dir imports such as "import helpers")
+                        base = os.path.join(os.path.dirname(f), *parts[:i])
+                        target = next((c for c in (base + ".py", os.path.join(base, "__init__.py")) if c in fileset), None)
                     if target and target != f:
                         graph[f].add(target)
     return files, graph
@@ -123,6 +132,8 @@ def main(argv=None):
     if a.list_all:
         chosen = [f for f in py_files(root) if is_test(f)]
     else:
+        if not a.files and not a.since:
+            ap.error("give changed files or --since REF")
         changed = list(a.files)
         if a.since:
             r = subprocess.run(["git", "-C", root, "diff", "--name-only", a.since], capture_output=True, text=True)
@@ -132,8 +143,6 @@ def main(argv=None):
             changed += r.stdout.split()
             u = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
             changed += u.stdout.split()
-        if not changed:
-            ap.error("give changed files or --since REF")
         chosen = select(root, changed, a.all_on)
     if run_cmd is not None:
         if not chosen:
