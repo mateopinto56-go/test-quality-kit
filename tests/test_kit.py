@@ -55,6 +55,13 @@ class MutateCheck(unittest.TestCase):
         r = tool("mutate-check", d / "m.json")
         self.assertEqual(r.returncode, 2); self.assertIn("not found", r.stdout)
 
+    def test_dangling_symlink_in_project_does_not_crash(self):
+        d = self.project(self.GOOD)
+        os.symlink("nowhere", d / "dangling")
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr); self.assertIn("2 killed", r.stdout)
+
     def test_only_and_json(self):
         d = self.project(self.WEAK)
         r = tool("mutate-check", d / "m.json", "--only", "plus-to-minus", "--json")
@@ -101,6 +108,14 @@ class MutateCheck(unittest.TestCase):
         bad = Path(tempfile.mkdtemp()) / "x.json"; bad.write_text("{}")
         self.assertEqual(tool("mutate-check", bad).returncode, 2)
 
+    def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
+        d = Path(tempfile.mkdtemp())
+        cfg = {"command": "true", "cwd": "does-not-exist", "timeout": 60, "mutants": []}
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
 
 class AffectedTests(unittest.TestCase):
     def setUp(self):
@@ -128,6 +143,14 @@ class AffectedTests(unittest.TestCase):
     def test_requirements_change_selects_all(self):
         self.assertEqual(len(self.pick("requirements.txt")), 4)
 
+    def test_import_of_a_sibling_module_in_the_same_folder(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"src/lib.py": "A = 1\n", "tests/helpers.py": "import lib\n", "tests/test_a.py": "import helpers\n", "tests/test_b.py": "import os\n"})
+        r = tool("affected-tests", "--root", d, "tests/helpers.py")
+        self.assertEqual(r.stdout.split(), ["tests/test_a.py"])
+        r = tool("affected-tests", "--root", d, "src/lib.py")
+        self.assertEqual(r.stdout.split(), ["tests/test_a.py"])
+
     def test_src_layout_and_relative_imports(self):
         d = Path(tempfile.mkdtemp())
         write(d, {"src/lib/__init__.py": "", "src/lib/a.py": "A = 1\n", "src/lib/b.py": "from .a import A\n", "tests/test_b.py": "from lib import b\n"})
@@ -142,6 +165,13 @@ class AffectedTests(unittest.TestCase):
         (self.d / "pkg/new_mod.py").write_text("Z = 1\n")
         self.assertIn("tests/test_core.py", self.pick("--since", "HEAD"))
 
+    def test_since_on_clean_tree_selects_nothing_and_exits_0(self):
+        g = lambda *a: subprocess.run(["git", "-C", str(self.d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+        g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+        r = tool("affected-tests", "--root", self.d, "--since", "HEAD")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+
     def test_run_appends_selected_tests_and_returns_exit_code(self):
         r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", "sh", "-c", 'echo "$@"; exit 3', "x")
         self.assertEqual(r.returncode, 3); self.assertIn("tests/test_other.py", r.stdout)
@@ -151,6 +181,21 @@ class AffectedTests(unittest.TestCase):
     def test_usage_error_and_list_all(self):
         self.assertEqual(tool("affected-tests", "--root", self.d).returncode, 2)
         self.assertEqual(len(tool("affected-tests", "--root", self.d, "--list-all").stdout.split()), 4)
+
+    def test_run_keeps_a_double_dash_inside_the_command(self):
+        write(self.d, {"show.py": "import sys; print(sys.argv[1:])\n"})
+        r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", sys.executable, self.d / "show.py", "--", "-k", "x")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), str(["--", "-k", "x", "tests/test_other.py"]))
+
+    def test_broken_symlink_py_file_is_ignored_not_crash(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"pkg/core.py": "VALUE = 1\n", "tests/test_core.py": "from pkg import core\n"})
+        os.symlink(d / "does-not-exist.py", d / "tests" / "broken.py")
+        r = tool("affected-tests", "--root", d, "pkg/core.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(r.stdout.split(), ["tests/test_core.py"])
 
 
 class TreeBoundedRun(unittest.TestCase):
@@ -162,6 +207,20 @@ class TreeBoundedRun(unittest.TestCase):
         r = self.run_tbr("--log", log, "--tail", "10", "--", "sh", "-c", "seq 1 500; exit 3")
         self.assertEqual(r.returncode, 3); self.assertIn("omitted", r.stdout); self.assertIn("exit=3", r.stdout)
         self.assertIn("500", log.read_text())
+
+    def test_tail_zero_shows_no_output_and_negative_tail_is_usage_error(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        r = self.run_tbr("--log", log, "--tail", "0", "--", "sh", "-c", "echo hidden-line")
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("hidden-line", r.stdout); self.assertIn("omitted", r.stdout)
+        self.assertIn("hidden-line", log.read_text())
+        self.assertEqual(self.run_tbr("--tail", "-1", "--", "true").returncode, 2)
+
+    def test_output_shorter_than_tail_is_shown_whole(self):
+        r = self.run_tbr("--tail", "15", "--", "sh", "-c", "printf 123456789")
+        self.assertNotIn("omitted", r.stdout); self.assertIn("123456789", r.stdout)
+        r = self.run_tbr("--", "sh", "-c", "seq 1 700")  # about 2.6 KB, under the default --tail 4000
+        self.assertNotIn("omitted", r.stdout); self.assertTrue(r.stdout.startswith("1\n2\n"), r.stdout[:40])
 
     def test_timeout_kills_the_tree(self):
         r = self.run_tbr("--timeout", "1", "--", "sh", "-c", "sleep 3141 & sleep 3141")
@@ -226,6 +285,20 @@ class ImpossibleLog(unittest.TestCase):
         r = self.add()
         self.assertEqual(r.returncode, 0, r.stderr); self.assertNotIn("Traceback", r.stderr)
         self.assertIn("## #1 Fix flaky test", self.log.read_text())
+
+    def test_quoted_json_secret_values_are_scrubbed(self):
+        out = '{"password": "hunter2 and more", "api_key": "zz9top", \'token\': \'abc def\'}'
+        self.assertEqual(self.add(output=out).returncode, 0)
+        text = self.log.read_text()
+        for leaked in ("hunter2", "and more", "zz9top", "abc def"):
+            self.assertNotIn(leaked, text)
+
+    def test_unterminated_quote_does_not_swallow_following_lines(self):
+        out = 'token: "unterminated\nline2 visible\nline3 "q" end'
+        self.assertEqual(self.add(output=out).returncode, 0)
+        text = self.log.read_text()
+        self.assertNotIn("unterminated", text)
+        self.assertIn("line2 visible", text)
 
     def test_unknown_secret_shape_is_refused_and_nothing_written(self):
         blob = "Q3" + "x7" * 25
