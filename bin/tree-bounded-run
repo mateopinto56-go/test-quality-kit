@@ -77,6 +77,8 @@ def main(argv=None):
     cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not cmd:
         ap.error("missing command")
+    if a.tail < 0:
+        ap.error("--tail must be 0 or more")
     if a.log:
         log = a.log
     else:
@@ -97,9 +99,10 @@ def main(argv=None):
             code = child.returncode if child.returncode >= 0 else 128 - child.returncode
     with open(log, "rb") as fh:
         data = fh.read()
+    shown = data[-a.tail:] if a.tail else b""  # data[-0:] would be the whole output
     if len(data) > a.tail:
         sys.stdout.write("[... %d bytes omitted, see log ...]\n" % (len(data) - a.tail))
-    sys.stdout.write(data[-a.tail:].decode(errors="replace"))
+    sys.stdout.write(shown.decode(errors="replace"))
     print("\nexit=%d peak=%.0fMB log=%s" % (code, peak, log))
     return code
 
