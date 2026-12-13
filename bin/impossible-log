@@ -50,6 +50,7 @@ def cmd_add(a):
         print("refused: something that still looks like a secret remains after scrubbing; remove it and retry", file=sys.stderr)
         return 2
     path = log_path(a)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     text = open(path).read() if os.path.exists(path) else "# Tasks not completed\n\nAppend-only log. Retry them when a new model or tool is available.\n"
     n = max([int(x) for x in entries(text)] + [0]) + 1
     entry = ("\n## #%d %s (%s)\n- Date: %s\n- Base commit: %s\n- Prompt:\n\n```text\n%s\n```\n- Check that failed: `%s`\n- Output:\n\n```text\n%s\n```\n%s- Reruns: none\n"
