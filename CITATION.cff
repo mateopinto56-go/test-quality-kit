@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "test-quality-kit"
+abstract: >-
+  Four small, dependency-free tools that make a test suite trustworthy and
+  cheap to run.
+authors:
+  - family-names: "Pinto"
+    given-names: "Mateo"
+repository-code: "https://github.com/mateopinto56-go/test-quality-kit"
+license: "MIT"
