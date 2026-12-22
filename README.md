@@ -33,7 +33,7 @@ impossible-log add --task "Flaky upload test" --prompt "Make it deterministic" -
 impossible-log rerun 1 --model model-x --result "passes now"
 ```
 
-Without `--run`, `affected-tests` only lists the affected test files. Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap; `mutate-check`: 1 survivors, 2 setup error).
+Without `--run`, `affected-tests` only lists the affected test files. Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap, 128 plus the signal number if it is stopped with SIGTERM or SIGHUP, which also ends the command; `mutate-check`: 1 survivors, 2 setup error).
 
 ## Limits
 

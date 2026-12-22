@@ -8,6 +8,7 @@ Linux). If the total goes above --max-mem-mb, or the time limit passes, the whol
 to the log file; the console shows only the last --tail bytes and a final line "exit=<code> peak=<MB> log=<file>".
 Exit codes: the command's own; 124 time limit; 125 memory cap; 127 command not found;
 126 command found but it cannot be run; 2 usage error;
+128 plus the signal number if tree-bounded-run gets SIGTERM or SIGHUP: it then kills the whole tree (nohup keeps SIGHUP ignored).
 If ps fails, nothing can be measured: the command is killed and the exit code is 1. Truncated console output proves nothing:
 look at the exit code.
 --max-mem-mb, --timeout and --poll must be 0 or more; inf in --max-mem-mb or --timeout means no limit.
@@ -94,6 +95,9 @@ def main(argv=None):
         ap.error("--tail must be 0 or more")
     if a.poll == float("inf"):
         ap.error("--poll must be a finite number of seconds")
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) != signal.SIG_IGN:  # nohup
+            signal.signal(s, lambda n, _: sys.exit(128 + n))
     if a.log:
         log = a.log
     else:

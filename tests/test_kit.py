@@ -1,5 +1,5 @@
 import sys; sys.dont_write_bytecode = True
-import importlib.machinery, importlib.util, json, os, subprocess, tempfile, textwrap, time, unittest
+import importlib.machinery, importlib.util, json, os, signal, subprocess, tempfile, textwrap, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -392,6 +392,28 @@ class TreeBoundedRun(unittest.TestCase):
         r = tool("tree-bounded-run", "--max-mem-mb", "1", "--", "/bin/sleep", "4.6171", env={"PATH": "%s:%s" % (d, os.environ["PATH"])})
         self.assertNotEqual(r.returncode, 0, r.stdout)  # it used to go on without a memory cap
         self.assertFalse(running("sleep 4.6171"))
+
+    def signalled(self, sig, seconds, *prefix):
+        """Send sig to tree-bounded-run while a command with a child of its own runs; returns its exit code."""
+        ready = Path(tempfile.mkdtemp()) / "ready"
+        p = subprocess.Popen([*prefix, sys.executable, str(BIN / "tree-bounded-run"), "--", "sh", "-c", "sleep %s & touch '%s'; wait" % (seconds, ready)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while not ready.exists():
+            self.assertIsNone(p.poll()); time.sleep(0.05)
+        time.sleep(0.5)
+        p.send_signal(sig)
+        return p.wait(60)
+
+    def test_a_signal_that_stops_it_ends_the_command(self):
+        for sig, seconds in ((signal.SIGTERM, "31.4171"), (signal.SIGHUP, "31.4172")):
+            with self.subTest(sig.name):
+                self.assertEqual(self.signalled(sig, seconds), 128 + sig)
+                self.assertFalse(running("sleep " + seconds))
+
+    def test_nohup_keeps_the_command_when_the_terminal_closes(self):
+        self.assertEqual(self.signalled(signal.SIGHUP, "3.4173", "nohup"), 0)
+        self.assertEqual(self.signalled(signal.SIGTERM, "31.4174", "nohup"), 143)  # only the hangup is ignored
+        self.assertFalse(running("sleep 31.4174"))
 
     def test_memory_cap_kills_a_grandchild(self):
         code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
