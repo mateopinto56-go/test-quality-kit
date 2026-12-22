@@ -10,7 +10,11 @@ output. Known secret patterns are scrubbed; if something that still looks like a
 is REFUSED (exit 2) and nothing is written. Entries are only ever added; "rerun" appends to the "Reruns" line of entry N.
 Default file: ./IMPOSSIBLE.md (or $IMPOSSIBLE_LOG).
 """
-import argparse, datetime as dt, os, re, subprocess, sys
+import argparse, datetime as dt, os, re, shutil, subprocess, sys, tempfile
+try:
+    import fcntl
+except ImportError:  # Windows: no lock, one worker at a time
+    fcntl = None
 sys.dont_write_bytecode = True
 
 SECRETS = [
@@ -44,6 +48,26 @@ def head_commit(repo):
     return r.stdout.strip() if r.returncode == 0 else "(not a git repository)"
 
 
+def lock(path):
+    """Wait for any other impossible-log on the same log. The lock is on its folder, so no file is left behind; it ends with the process."""
+    if fcntl:
+        fcntl.flock(os.open(os.path.dirname(os.path.realpath(path)), os.O_RDONLY), fcntl.LOCK_EX)
+
+
+def replace_text(path, text):
+    """Write a whole new copy and then swap it in, so a full disk or a crash cannot cost the entries already logged."""
+    path = os.path.realpath(path)
+    fd, tmp = tempfile.mkstemp(prefix=".impossible-log-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def cmd_add(a):
     fields = {k: scrub(getattr(a, k) or "") for k in ("task", "prompt", "check", "output", "context")}
     if any(looks_secret(v) for v in fields.values()):
@@ -51,6 +75,7 @@ def cmd_add(a):
         return 2
     path = log_path(a)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    lock(path)
     text = open(path).read() if os.path.exists(path) else "# Tasks not completed\n\nAppend-only log. Retry them when a new model or tool is available.\n"
     n = max([int(x) for x in entries(text)] + [0]) + 1
     entry = ("\n## #%d %s (%s)\n- Date: %s\n- Base commit: %s\n- Prompt:\n\n```text\n%s\n```\n- Check that failed: `%s`\n- Output:\n\n```text\n%s\n```\n%s- Reruns: none\n"
@@ -67,6 +92,7 @@ def cmd_rerun(a):
     path = log_path(a)
     if not os.path.exists(path):
         print("error: no log at %s" % path, file=sys.stderr); return 2
+    lock(path)
     text = open(path).read()
     if str(a.n) not in entries(text):
         print("error: no entry #%d" % a.n, file=sys.stderr); return 2
@@ -79,8 +105,10 @@ def cmd_rerun(a):
     block = text[start:end]
     add = "%s %s: %s" % (dt.date.today().isoformat(), a.model, " ".join(result.split())[:300])
     block = re.sub(r"^- Reruns: none$", lambda m: "- Reruns: " + add, block, flags=re.M) if "- Reruns: none" in block else re.sub(r"^(- Reruns: .*)$", lambda m: m.group(1) + " | " + add, block, flags=re.M)
-    with open(path, "w") as fh:
-        fh.write(text[:start] + block + text[end:])
+    try:
+        replace_text(path, text[:start] + block + text[end:])
+    except OSError as e:
+        print("error: cannot write %s: %s; the log was not changed" % (path, e.strerror), file=sys.stderr); return 2
     print("rerun recorded for #%d" % a.n)
     return 0
 

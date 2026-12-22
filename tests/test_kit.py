@@ -337,6 +337,33 @@ class ImpossibleLog(unittest.TestCase):
         self.assertIn("## #1 Fix flaky test", text); self.assertIn("## #2 Second", text); self.assertIn("Base commit: " + head, text)
         self.assertIn("Make the suite deterministic", text)
 
+    @unittest.skipIf(os.name == "nt", "the log is only locked on POSIX systems")
+    def test_workers_logging_at_once_lose_nothing(self):
+        self.add()
+        base = [sys.executable, str(BIN / "impossible-log")]
+        jobs = [base + ["add", "--file", str(self.log), "--dir", str(self.d), "--task", "Job %d." % i, "--prompt", "p", "--check", "c", "--output", "o"] for i in range(12)]
+        jobs += [base + ["rerun", "1", "--file", str(self.log), "--model", "m%d." % i, "--result", "r"] for i in range(12)]
+        running = [subprocess.Popen(j, stdout=subprocess.DEVNULL) for j in jobs]
+        self.assertEqual([p.wait(60) for p in running], [0] * 24)
+        text = self.log.read_text()
+        self.assertEqual([i for i in range(12) if "Job %d." % i not in text], [], "entries lost")
+        self.assertEqual([i for i in range(12) if "m%d." % i not in text], [], "reruns lost")
+        for n in range(1, 14):
+            self.assertEqual(text.count("\n## #%d " % n), 1, "entry number %d" % n)
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    @unittest.skipIf(os.name == "nt", "needs a file size limit")
+    def test_rerun_on_a_full_disk_keeps_the_log(self):
+        import resource
+        for i in range(4):
+            self.add(task="Task %d" % i, output="failed\n" * 500)
+        before = self.log.read_text()
+        r = subprocess.run([sys.executable, str(BIN / "impossible-log"), "rerun", "1", "--model", "m", "--result", "ok", "--file", str(self.log)], capture_output=True, text=True,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096)))
+        self.assertEqual(self.log.read_text(), before, "the log was cut short")
+        self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
     def test_known_secrets_are_scrubbed(self):
         token = "gh" + "p_" + "a1B2" * 9
         key = "sk" + "-" + "Zy9X" * 8
