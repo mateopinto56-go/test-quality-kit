@@ -9,7 +9,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | `bin/mutate-check` | Pruebas de mutación para cualquier comando de pruebas: aplica cada cambio listado a una **copia** del proyecto y exige que las pruebas fallen. Un mutante que sobrevive indica que las pruebas no protegen esa regla. |
 | `bin/affected-tests` | Elige solo los archivos de prueba de Python que dependen de lo que cambió (grafo estático de imports, `--since REF_GIT`) y puede ejecutarlos. |
 | `bin/tree-bounded-run` | Ejecuta un comando con tope de memoria sobre **todo su árbol de procesos**, límite de tiempo y salida acotada; la salida completa va a un registro. |
-| `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
+| `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y los últimos 4000 caracteres de su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
 
 ## Instalación
 

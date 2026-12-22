@@ -10,7 +10,7 @@ With --run the selected test files are appended to COMMAND (for example: --run -
 Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
 Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning.
 Limits: dynamic imports (importlib, __import__ with variables), plugins and data files are invisible to a static graph.
-Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected prints nothing and exits 0.
+Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected exits 0 and prints nothing (with --run, "no affected tests").
 """
 import argparse, ast, fnmatch, os, subprocess, sys
 from pathlib import Path

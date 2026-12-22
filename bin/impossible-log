@@ -6,7 +6,7 @@
   impossible-log list [--file LOG.md]
 
 Each entry keeps the literal prompt, the git commit the work started from (HEAD of --dir), the check that failed and its
-output. Known secret patterns are scrubbed; if something that still looks like a secret remains after scrubbing, the entry
+output (its last 4000 characters; a rerun result keeps its first 300). Known secret patterns are scrubbed; if something that still looks like a secret remains after scrubbing, the entry
 is REFUSED (exit 2) and nothing is written. Entries are only ever added; "rerun" appends to the "Reruns" line of entry N.
 Default file: ./IMPOSSIBLE.md (or $IMPOSSIBLE_LOG).
 Exit codes: 0 ok, 2 usage error, refused entry, or a log that cannot be read or written.

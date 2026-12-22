@@ -9,7 +9,7 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | `bin/mutate-check` | Mutation testing for any test command: applies each listed change to a **copy** of the project and requires the tests to fail. A mutant that survives means the tests do not protect that rule. |
 | `bin/affected-tests` | Chooses only the Python test files that depend on what changed (static import graph, `--since GIT_REF`), and can run them. |
 | `bin/tree-bounded-run` | Runs a command with a memory cap on its **whole process tree**, a time limit and bounded console output; the full output goes to a log. |
-| `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and output) with secret scrubbing, to retry them later with a better model or tool. |
+| `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and the last 4000 characters of its output) with secret scrubbing, to retry them later with a better model or tool. |
 
 ## Install
 
