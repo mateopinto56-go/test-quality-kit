@@ -364,6 +364,20 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
         self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
 
+    def test_a_log_that_cannot_be_used_is_a_clean_error(self):
+        folder = self.d / "folder.md"; folder.mkdir()
+        latin = self.d / "latin.md"; latin.write_bytes(b"## #1 caf\xe9\n- Reruns: none\n")
+        (self.d / "file").write_text("x")
+        for log in (folder, latin, self.d / "file" / "log.md"):
+            self.log = log
+            runs = [self.add()]
+            if log.exists():
+                runs += [tool("impossible-log", "list", "--file", log), tool("impossible-log", "rerun", "1", "--model", "m", "--result", "r", "--file", log)]
+            for r in runs:
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr); self.assertIn(str(log), r.stderr)
+        self.assertEqual(latin.read_bytes(), b"## #1 caf\xe9\n- Reruns: none\n")
+
     def test_known_secrets_are_scrubbed(self):
         token = "gh" + "p_" + "a1B2" * 9
         key = "sk" + "-" + "Zy9X" * 8

@@ -9,8 +9,7 @@ Each entry keeps the literal prompt, the git commit the work started from (HEAD 
 output. Known secret patterns are scrubbed; if something that still looks like a secret remains after scrubbing, the entry
 is REFUSED (exit 2) and nothing is written. Entries are only ever added; "rerun" appends to the "Reruns" line of entry N.
 Default file: ./IMPOSSIBLE.md (or $IMPOSSIBLE_LOG).
-Exit codes: 0 ok, 2 usage error, refused entry or a rerun that could not be recorded; 1 with a Python traceback when the log cannot be read
-or an entry cannot be written.
+Exit codes: 0 ok, 2 usage error, refused entry, or a log that cannot be read or written.
 """
 import argparse, datetime as dt, os, re, shutil, subprocess, sys, tempfile
 try:
@@ -136,7 +135,10 @@ def main(argv=None):
     s.set_defaults(fn=cmd_rerun)
     s = sp.add_parser("list"); s.add_argument("--file"); s.set_defaults(fn=cmd_list)
     a = ap.parse_args(argv)
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except (OSError, UnicodeError) as e:
+        print("error: %s (log: %s)" % (e, log_path(a)), file=sys.stderr); return 2
 
 
 if __name__ == "__main__":
