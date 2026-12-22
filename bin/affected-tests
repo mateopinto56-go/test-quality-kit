@@ -144,7 +144,7 @@ def main(argv=None):
             if not os.path.lexists(path) and os.path.lexists(name):
                 path = name
             candidate = Path(os.path.abspath(path))
-            if not candidate.is_relative_to(root):
+            if Path(root) not in (candidate, *candidate.parents):
                 candidate = Path(os.path.realpath(candidate))
             try:
                 changed.append(str(candidate.relative_to(root)))
