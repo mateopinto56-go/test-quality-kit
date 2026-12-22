@@ -605,6 +605,24 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual(self.add(prompt="fix the disk-space-monitoring-service").returncode, 0)
         self.assertIn("fix the disk-space-monitoring-service", self.log.read_text())
 
+    def test_a_key_glued_to_other_text_is_redacted(self):
+        # A literal \\n or \\t, a terminal colour, a URL escape or any letter or digit can come right before a key.
+        start = "sk" + "-"
+        keys = [start + "Zy9X" * 5, start + "a1b2" * 8, start + "proj-" + "Zy9X" * 5, start + "abcdefghijklmnopqrst", start + "abcd_efgh_ijkl_mnop"]
+        before = ["err\\n", "line\\t", "\x1b[31m", "k%3D", "auth%3A", "Key", "7", "di", "\\nta", "%de", "\\ta"]
+        out = "\n".join(b + k for b in before for k in keys)
+        self.assertEqual(self.add(output=out).returncode, 0)
+        self.assertEqual(tool("impossible-log", "rerun", "1", "--model", "m", "--result", before[0] + keys[0], "--file", self.log).returncode, 0)
+        text = self.log.read_text()
+        self.assertEqual([k for k in keys if k in text], [])
+        self.assertEqual(text.count("[REDACTED]"), len(before) * len(keys) + 1)
+
+    def test_only_plain_words_after_disk_or_task_are_kept(self):
+        words = "disk-space-usage-report low-disk-space-monitoring task-queue-worker-restart risk-model-configuration"
+        self.assertEqual(self.add(output=words, prompt="di" + "sk" + "-space-usage-" + "Zy9X" * 5).returncode, 0)
+        text = self.log.read_text()
+        self.assertIn(words, text); self.assertNotIn("Zy9X", text)
+
     def test_rerun_result_with_backslashes_is_stored_literally(self):
         self.add()
         r = tool("impossible-log", "rerun", "1", "--model", "m", "--result", r"regex \d+ in C:\new", "--file", self.log)
