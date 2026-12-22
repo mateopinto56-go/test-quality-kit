@@ -14,7 +14,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 ## Instalación
 
 ```sh
-git clone <este repositorio> && cd test-quality-kit && chmod +x bin/*
+git clone https://github.com/mateopinto56-go/test-quality-kit.git && cd test-quality-kit && chmod +x bin/*
 export PATH="$PWD/bin:$PATH"
 ```
 

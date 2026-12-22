@@ -14,7 +14,7 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 ## Install
 
 ```sh
-git clone <this repo> && cd test-quality-kit && chmod +x bin/*
+git clone https://github.com/mateopinto56-go/test-quality-kit.git && cd test-quality-kit && chmod +x bin/*
 export PATH="$PWD/bin:$PATH"
 ```
 
