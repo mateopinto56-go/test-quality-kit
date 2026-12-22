@@ -11,6 +11,7 @@ Exit codes: the command's own; 124 time limit; 125 memory cap; 127 command not f
 look at the exit code.
 --max-mem-mb, --timeout and --poll must be 0 or more; inf in --max-mem-mb or --timeout means no limit.
 Limit: sampling can miss a spike shorter than --poll; RSS counts shared pages once per process.
+Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than --max-mem-mb without being stopped.
 """
 import argparse, os, signal, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
