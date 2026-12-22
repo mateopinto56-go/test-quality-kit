@@ -78,7 +78,7 @@ def cmd_rerun(a):
     end = start + 1 + nxt.start() if nxt else len(text)
     block = text[start:end]
     add = "%s %s: %s" % (dt.date.today().isoformat(), a.model, " ".join(result.split())[:300])
-    block = re.sub(r"^- Reruns: none$", "- Reruns: " + add, block, flags=re.M) if "- Reruns: none" in block else re.sub(r"^(- Reruns: .*)$", lambda m: m.group(1) + " | " + add, block, flags=re.M)
+    block = re.sub(r"^- Reruns: none$", lambda m: "- Reruns: " + add, block, flags=re.M) if "- Reruns: none" in block else re.sub(r"^(- Reruns: .*)$", lambda m: m.group(1) + " | " + add, block, flags=re.M)
     with open(path, "w") as fh:
         fh.write(text[:start] + block + text[end:])
     print("rerun recorded for #%d" % a.n)

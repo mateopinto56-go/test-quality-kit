@@ -395,6 +395,12 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual(self.add(prompt="fix the disk-space-monitoring-service").returncode, 0)
         self.assertIn("fix the disk-space-monitoring-service", self.log.read_text())
 
+    def test_rerun_result_with_backslashes_is_stored_literally(self):
+        self.add()
+        r = tool("impossible-log", "rerun", "1", "--model", "m", "--result", r"regex \d+ in C:\new", "--file", self.log)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(r"regex \d+ in C:\new", self.log.read_text())
+
 
 class Regressions(unittest.TestCase):
     def repo(self, files):
