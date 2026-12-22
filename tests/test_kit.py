@@ -217,6 +217,15 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "")
 
+    def test_since_with_non_ascii_module_name(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"m\u00f3dulo.py": "A = 1\n", "test_it.py": "import m\u00f3dulo\n"})
+        g = lambda *a: subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+        g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+        (d / "m\u00f3dulo.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d, "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_it.py"], r.stderr)
+
     def test_run_appends_selected_tests_and_returns_exit_code(self):
         r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", "sh", "-c", 'echo "$@"; exit 3', "x")
         self.assertEqual(r.returncode, 3); self.assertIn("tests/test_other.py", r.stdout)
@@ -399,6 +408,17 @@ class Regressions(unittest.TestCase):
         subprocess.run(["git", "-C", str(d), "config", "diff.relative", "true"], check=True)
         (d / "pkg/calc.py").write_text("A = 2\n")
         r = tool("affected-tests", "--root", d / "pkg", "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
+
+    def test_since_with_non_utf8_name_in_the_diff(self):
+        d = self.repo({"calc.py": "A = 1\n", "test_calc.py": "import calc\n"})
+        g = lambda *a, **k: subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, **k).stdout
+        blob = g("hash-object", "-w", "calc.py").strip()
+        # a Latin-1 name kept only in the index: some file systems refuse to create it
+        g("update-index", "-z", "--index-info", input=b"100644 " + blob + b"\ta\xf1o.txt\0")
+        g("commit", "-qm", "latin-1 name")
+        (d / "calc.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d, "--since", "HEAD")
         self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
 
 if __name__ == "__main__":
