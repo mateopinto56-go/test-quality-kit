@@ -22,6 +22,8 @@ Python 3.8+ and git. macOS or Linux (`tree-bounded-run` reads `ps`).
 
 ## Examples
 
+The first command exits with 1 on purpose: the `adult-boundary` mutant survives because the example tests never check age 18. `npm test` stands for your own test command.
+
 ```sh
 mutate-check examples/mutants.example.json
 affected-tests --since origin/main

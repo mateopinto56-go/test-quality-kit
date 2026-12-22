@@ -22,6 +22,8 @@ Python 3.8+ y git. macOS o Linux (`tree-bounded-run` lee `ps`).
 
 ## Ejemplos
 
+La primera orden sale con 1 a propósito: el mutante `adult-boundary` sobrevive porque las pruebas del ejemplo nunca comprueban los 18 años. `npm test` representa tu propia orden de pruebas.
+
 ```sh
 mutate-check examples/mutants.example.json
 affected-tests --since origin/main
