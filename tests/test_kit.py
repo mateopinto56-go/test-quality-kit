@@ -341,7 +341,7 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 127); self.assertIn("no-such-cmd-xyz", r.stderr)
         self.assertNotIn("not-for-the-console", r.stdout + r.stderr)
 
-    @unittest.skipIf(os.geteuid() == 0, "root can read any file")
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "root can read any file")
     def test_failed_launch_does_not_read_the_log(self):
         log = Path(tempfile.mkdtemp()) / "o.log"
         log.write_text(""); log.chmod(0o200)  # can be written, cannot be read
