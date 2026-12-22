@@ -62,6 +62,26 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stderr); self.assertIn("2 killed", r.stdout)
 
+    def test_unknown_only_is_a_setup_error(self):
+        d = self.project(self.GOOD)
+        for name in ("plus-to-minsu", ""):
+            with self.subTest(name=name):
+                r = tool("mutate-check", d / "m.json", "--only", name)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("error: no mutant named %r" % name, r.stderr)
+                self.assertIn("plus-to-minus", r.stderr)
+                self.assertIn("boundary", r.stderr)
+
+    def test_empty_mutants_is_a_config_error(self):
+        d = self.project(self.GOOD)
+        path = d / "m.json"
+        cfg = json.loads(path.read_text())
+        cfg["mutants"] = []
+        path.write_text(json.dumps(cfg))
+        r = tool("mutate-check", path)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("error: bad config: no mutants listed", r.stderr)
+
     def test_only_and_json(self):
         d = self.project(self.WEAK)
         r = tool("mutate-check", d / "m.json", "--only", "plus-to-minus", "--json")

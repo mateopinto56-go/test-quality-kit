@@ -61,11 +61,18 @@ def main(argv=None):
     if not os.path.isdir(base):
         print("error: bad config: cwd is not a directory: %s" % base, file=sys.stderr)
         return 2
+    if not mutants:
+        print("error: bad config: no mutants listed", file=sys.stderr)
+        return 2
+    selected = [m for m in mutants if a.only is None or m["name"] == a.only]
+    if not selected:
+        names = ", ".join(m["name"] for m in mutants)
+        print("error: no mutant named %r (available: %s)" % (a.only, names), file=sys.stderr)
+        return 2
     timeout = cfg.get("timeout", 120)
     if run_command(command, base, timeout) != 0:
         print("error: the baseline fails; fix the tests before mutating", file=sys.stderr)
         return 2
-    selected = [m for m in mutants if not a.only or m["name"] == a.only]
     for m in selected:
         if inside(base, m.get("file")) is None:
             print("error: bad config: mutant %r: file must be a relative path inside the project (no absolute path, no ..)" % m.get("name"), file=sys.stderr)
