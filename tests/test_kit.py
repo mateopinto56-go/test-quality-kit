@@ -242,6 +242,10 @@ class AffectedTests(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
         self.assertEqual(r.stdout.split(), ["tests/test_core.py"])
 
+    def test_deleted_module_still_selects_its_importers(self):
+        (self.d / "pkg" / "other.py").unlink()
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
 
 class TreeBoundedRun(unittest.TestCase):
     def run_tbr(self, *args):

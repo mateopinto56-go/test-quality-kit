@@ -47,15 +47,16 @@ def node_level(node):
     return getattr(node, "level", 0)
 
 
-def build_graph(root):
+def build_graph(root, gone=()):
     files = py_files(root)
+    known = files + [g for g in gone if g not in files]  # deleted modules must still resolve for their importers
     src_roots = ["", "src"] if os.path.isdir(os.path.join(root, "src")) else [""]
     by_module = {}
-    for f in files:
+    for f in known:
         for n in module_names(f, src_roots):
             by_module.setdefault(n, f)
     graph = {f: set() for f in files}
-    fileset = set(files)
+    fileset = set(known)
     for f in files:
         try:
             with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
@@ -104,9 +105,10 @@ def closure(graph, start):
 
 
 def select(root, changed, all_on):
-    files, graph = build_graph(root)
-    tests = [f for f in files if is_test(f)]
     changed = [os.path.normpath(c) for c in changed]
+    gone = [c for c in changed if c.endswith(".py") and not os.path.exists(os.path.join(root, c))]
+    files, graph = build_graph(root, gone)
+    tests = [f for f in files if is_test(f)]
     for c in changed:
         if not c.endswith(".py") and any(fnmatch.fnmatch(os.path.basename(c), g) for g in all_on):
             return tests
@@ -151,7 +153,7 @@ def main(argv=None):
             except ValueError:
                 print(f"warning: changed file is outside --root: {name}", file=sys.stderr)
         if a.since:
-            r = subprocess.run(["git", "-C", root, "diff", "--name-only", a.since], capture_output=True, text=True)
+            r = subprocess.run(["git", "-C", root, "diff", "--no-renames", "--name-only", a.since], capture_output=True, text=True)
             if r.returncode != 0:
                 print("error: git diff failed: %s" % r.stderr.strip()[:200], file=sys.stderr)
                 return 2
