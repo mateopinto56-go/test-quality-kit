@@ -11,6 +11,8 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | `bin/tree-bounded-run` | Ejecuta un comando con tope de memoria sobre **todo su árbol de procesos**, límite de tiempo y salida acotada; la salida completa va a un registro. |
 | `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y los últimos 4000 caracteres de su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
 
+> **Problema conocido (22 de diciembre de 2026):** en las copias de `main` bajadas ese día después de las 21:37 UTC, `impossible-log` puede guardar sin tapar una clave que empieza por `sk-`. Pasa cuando justo antes de la clave hay una letra o una cifra, como en `\nsk-…`, `%3Dsk-…` o en una salida de terminal con colores. La v0.1.0 no tiene este problema: `git checkout v0.1.0`. Si registraste tareas con una de esas copias, revisa tu registro y cambia cualquier clave que encuentres.
+
 ## Instalación
 
 ```sh

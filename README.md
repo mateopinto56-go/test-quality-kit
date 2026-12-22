@@ -11,6 +11,8 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | `bin/tree-bounded-run` | Runs a command with a memory cap on its **whole process tree**, a time limit and bounded console output; the full output goes to a log. |
 | `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and the last 4000 characters of its output) with secret scrubbing, to retry them later with a better model or tool. |
 
+> **Known problem (22 December 2026):** in copies of `main` taken after 21:37 UTC on that day, `impossible-log` can save a key that starts with `sk-` without hiding it. It happens when a letter or a digit comes right before the key, as in `\nsk-…`, `%3Dsk-…` or colored terminal output. v0.1.0 does not have this problem: `git checkout v0.1.0`. If you logged tasks with one of those copies, read your log and replace any key you find in it.
+
 ## Install
 
 ```sh
