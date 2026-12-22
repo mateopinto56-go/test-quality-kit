@@ -379,5 +379,27 @@ class ImpossibleLog(unittest.TestCase):
         self.assertIn("fix the disk-space-monitoring-service", self.log.read_text())
 
 
+class Regressions(unittest.TestCase):
+    def repo(self, files):
+        d = Path(tempfile.mkdtemp())
+        write(d, files)
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "i"]):
+            subprocess.run(["git", "-C", str(d), *args], check=True)
+        return d
+
+    def test_since_with_root_below_the_repository_top(self):
+        d = self.repo({"pkg/calc.py": "A = 1\n", "pkg/test_calc.py": "import calc\n"})
+        (d / "pkg/calc.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d / "pkg", "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
+
+
+    def test_since_ignores_diff_relative(self):
+        d = self.repo({"pkg/calc.py": "A = 1\n", "pkg/test_calc.py": "import calc\n"})
+        subprocess.run(["git", "-C", str(d), "config", "diff.relative", "true"], check=True)
+        (d / "pkg/calc.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d / "pkg", "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
+
 if __name__ == "__main__":
     unittest.main()
