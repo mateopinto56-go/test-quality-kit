@@ -136,7 +136,12 @@ def main(argv=None):
     s = sp.add_parser("list"); s.add_argument("--file"); s.set_defaults(fn=cmd_list)
     a = ap.parse_args(argv)
     try:
-        return a.fn(a)
+        code = a.fn(a)
+        sys.stdout.flush()  # a closed pipe shows up here when the output is short
+        return code
+    except BrokenPipeError:  # the reader (head, less) stopped: the log is fine
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains again on exit
+        return 0
     except (OSError, UnicodeError) as e:
         print("error: %s (log: %s)" % (e, log_path(a)), file=sys.stderr); return 2
 

@@ -378,6 +378,15 @@ class ImpossibleLog(unittest.TestCase):
                 self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr); self.assertIn(str(log), r.stderr)
         self.assertEqual(latin.read_bytes(), b"## #1 caf\xe9\n- Reruns: none\n")
 
+    @unittest.skipIf(os.name == "nt", "needs a POSIX pipe")
+    def test_a_reader_that_stops_early_is_not_a_log_error(self):
+        for n in (1, 5000):  # output that fits in the buffer, and output that does not
+            self.log.write_text("".join("## #%d Task\n" % i for i in range(1, n + 1)))
+            reader, writer = os.pipe(); os.close(reader)
+            r = subprocess.run([sys.executable, str(BIN / "impossible-log"), "list", "--file", str(self.log)], stdout=writer, stderr=subprocess.PIPE, text=True, timeout=60)
+            os.close(writer)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), "%d entries" % n)
+
     def test_known_secrets_are_scrubbed(self):
         token = "gh" + "p_" + "a1B2" * 9
         key = "sk" + "-" + "Zy9X" * 8
