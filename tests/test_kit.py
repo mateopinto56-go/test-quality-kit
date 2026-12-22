@@ -1,5 +1,6 @@
 import sys; sys.dont_write_bytecode = True
-import json, os, subprocess, tempfile, textwrap, unittest
+import importlib.machinery, importlib.util, json, os, subprocess, tempfile, textwrap, time, unittest
+from unittest import mock
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
@@ -14,6 +15,22 @@ def write(root, files):
         p = Path(root) / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(textwrap.dedent(content))
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(BIN / name))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def running(text):
+    """True if a command line that contains text is still there after 2 seconds; the sleeps in the tests last longer."""
+    for _ in range(20):
+        if text not in subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout:
+            return False
+        time.sleep(0.1)
+    return True
 
 
 class MutateCheck(unittest.TestCase):
@@ -307,6 +324,37 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 124)
         ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
         self.assertNotIn("sleep 3141", ps)
+
+    def test_poll_longer_than_the_time_limit_does_not_delay_it(self):
+        r = self.run_tbr("--timeout", "1", "--poll", "6", "--", "sleep", "4.3143")
+        self.assertEqual(r.returncode, 124, r.stdout)
+
+    def test_memory_is_checked_before_the_time_limit_even_with_a_long_poll(self):
+        code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(12)"
+        r = self.run_tbr("--max-mem-mb", "80", "--timeout", "5", "--poll", "15", "--", sys.executable, "-c", code)
+        self.assertEqual(r.returncode, 125, r.stdout)
+
+    def test_long_poll_does_not_delay_the_end_of_the_command(self):
+        start = time.monotonic()
+        self.assertEqual(self.run_tbr("--poll", "15", "--", "sleep", "0.5").returncode, 0)
+        self.assertLess(time.monotonic() - start, 12)
+
+    def test_values_that_would_turn_a_limit_off_are_usage_errors(self):
+        marker = Path(tempfile.mkdtemp()) / "ran"
+        for bad in ("--timeout=nan", "--timeout=-1", "--max-mem-mb=nan", "--max-mem-mb=-1", "--poll=nan", "--poll=-1", "--poll=inf"):
+            with self.subTest(bad):
+                r = self.run_tbr(bad, "--", "sh", "-c", "touch \"$1\"; exec sleep 1.3147", "sh", marker)
+                self.assertEqual(r.returncode, 2, r.stderr); self.assertNotIn("Traceback", r.stderr)
+                self.assertFalse(marker.exists())
+
+    def test_inf_means_no_limit(self):
+        r = self.run_tbr("--timeout", "inf", "--max-mem-mb", "inf", "--poll", "1e12", "--", "sleep", "0.3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_command_is_ended_when_it_can_no_longer_be_watched(self):
+        r = tool("tree-bounded-run", "--", "/bin/sleep", "8.3145", env={"PATH": tempfile.mkdtemp()})  # no ps there
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(running("sleep 8.3145"))
 
     def test_memory_cap_kills_a_grandchild(self):
         code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
