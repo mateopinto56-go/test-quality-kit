@@ -30,6 +30,10 @@ class MutateCheck(unittest.TestCase):
     GOOD = "import sys; sys.path.insert(0, 'src')\nimport unittest\nfrom calc import add, is_adult\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2, 3), 5)\n    def test_age(self): self.assertTrue(is_adult(18)); self.assertFalse(is_adult(17))\nif __name__ == '__main__': unittest.main()\n"
     WEAK = GOOD.replace("self.assertTrue(is_adult(18)); ", "")
 
+    def test_shipped_example_runs_and_reports_one_survivor(self):
+        r = tool("mutate-check", BIN.parent / "examples" / "mutants.example.json")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("1 killed, 1 survived", r.stdout)
+
     def test_all_killed_exit_0(self):
         d = self.project(self.GOOD)
         r = tool("mutate-check", d / "m.json")
@@ -128,6 +132,14 @@ class MutateCheck(unittest.TestCase):
         bad = Path(tempfile.mkdtemp()) / "x.json"; bad.write_text("{}")
         self.assertEqual(tool("mutate-check", bad).returncode, 2)
 
+    def test_mutant_without_find_is_a_setup_error_not_a_survivor(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); del cfg["mutants"][0]["find"]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
         d = Path(tempfile.mkdtemp())
         cfg = {"command": "true", "cwd": "does-not-exist", "timeout": 60, "mutants": []}
@@ -146,13 +158,34 @@ class AffectedTests(unittest.TestCase):
             "tests/test_standalone.py": "import os\n", "requirements.txt": "x\n", "docs/readme.md": "x\n"})
 
     def pick(self, *files, **kw):
-        r = tool("affected-tests", "--root", self.d, *files)
+        r = tool("affected-tests", "--root", self.d, *files, **kw)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.split()
 
     def test_direct_and_transitive_dependents(self):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_changed_paths_are_normalized_to_the_project_root(self):
+        expected = ["tests/test_core.py", "tests/test_util.py"]
+        for path in ("pkg/core.py", self.d.name + "/pkg/core.py", self.d / "pkg/core.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.pick(path, cwd=self.d.parent), expected)
+
+    def test_missing_project_root_is_a_usage_error(self):
+        root = self.d / "missing"
+        r = tool("affected-tests", "--root", root, "pkg/core.py")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(str(root), r.stderr)
+
+    def test_outside_paths_warn_and_do_not_select_all_tests(self):
+        with tempfile.TemporaryDirectory() as outside:
+            config = Path(outside) / "requirements.txt"
+            r = tool("affected-tests", "--root", self.d, config, "pkg/other.py")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("outside", r.stderr)
+        self.assertIn(str(config), r.stderr)
+        self.assertEqual(r.stdout.split(), ["tests/test_other.py"])
 
     def test_changed_test_file_is_selected_itself(self):
         self.assertEqual(self.pick("tests/test_standalone.py"), ["tests/test_standalone.py"])
@@ -192,11 +225,34 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "")
 
+    def test_since_with_non_ascii_module_name(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"m\u00f3dulo.py": "A = 1\n", "test_it.py": "import m\u00f3dulo\n"})
+        g = lambda *a: subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+        g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "base")
+        (d / "m\u00f3dulo.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d, "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_it.py"], r.stderr)
+
     def test_run_appends_selected_tests_and_returns_exit_code(self):
         r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", "sh", "-c", 'echo "$@"; exit 3', "x")
         self.assertEqual(r.returncode, 3); self.assertIn("tests/test_other.py", r.stdout)
         r = tool("affected-tests", "--root", self.d, "docs/readme.md", "--run", "--", "false")
         self.assertEqual(r.returncode, 0); self.assertIn("no affected tests", r.stdout)
+
+    def test_run_command_that_cannot_start(self):
+        plain = Path(tempfile.mkdtemp()) / "plain.sh"
+        plain.write_text("#!/bin/sh\n"); plain.chmod(0o644)
+        for cmd, code in ((["no-such-cmd-xyz", "not-for-the-console"], 127), ([plain], 126)):
+            with self.subTest(code=code):
+                r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", *cmd)
+                self.assertEqual(r.returncode, code, r.stderr); self.assertNotIn("Traceback", r.stderr)
+                self.assertIn("cannot run %s" % cmd[0], r.stderr); self.assertNotIn("not-for-the-console", r.stderr)
+
+    def test_run_without_a_command_is_usage_error(self):
+        for tail in ([], ["--"]):
+            r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", *tail)
+            self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("missing command", r.stderr)
 
     def test_usage_error_and_list_all(self):
         self.assertEqual(tool("affected-tests", "--root", self.d).returncode, 2)
@@ -216,6 +272,10 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         self.assertEqual(r.stdout.split(), ["tests/test_core.py"])
+
+    def test_deleted_module_still_selects_its_importers(self):
+        (self.d / "pkg" / "other.py").unlink()
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
 
 
 class TreeBoundedRun(unittest.TestCase):
@@ -259,6 +319,36 @@ class TreeBoundedRun(unittest.TestCase):
     def test_missing_command_is_usage_error(self):
         self.assertEqual(self.run_tbr().returncode, 2)
 
+    def test_nonexistent_command_is_127_without_traceback(self):
+        r = self.run_tbr("--", "no-such-cmd-xyz")
+        self.assertEqual(r.returncode, 127); self.assertIn("exit=127", r.stdout)
+        self.assertIn("peak=0MB", r.stdout); self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("cannot run", r.stderr); self.assertIn("no-such-cmd-xyz", r.stderr)
+
+    def test_command_that_is_found_but_cannot_run_is_126(self):
+        d = Path(tempfile.mkdtemp())
+        plain, garbage = d / "plain.sh", d / "garbage"
+        plain.write_text("#!/bin/sh\n"); plain.chmod(0o644)  # no execute bit
+        garbage.write_bytes(b"\0\1\2\3"); garbage.chmod(0o755)  # not an executable format
+        for cmd in (plain, garbage):
+            with self.subTest(cmd=cmd.name):
+                r = self.run_tbr("--", cmd)
+                self.assertEqual(r.returncode, 126, r.stderr); self.assertIn("exit=126", r.stdout)
+                self.assertIn(str(cmd), r.stderr); self.assertNotIn("Traceback", r.stderr)
+
+    def test_failed_launch_does_not_print_the_arguments(self):
+        r = self.run_tbr("--", "no-such-cmd-xyz", "--token", "not-for-the-console")
+        self.assertEqual(r.returncode, 127); self.assertIn("no-such-cmd-xyz", r.stderr)
+        self.assertNotIn("not-for-the-console", r.stdout + r.stderr)
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "root can read any file")
+    def test_failed_launch_does_not_read_the_log(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        log.write_text(""); log.chmod(0o200)  # can be written, cannot be read
+        r = self.run_tbr("--log", log, "--", "no-such-cmd-xyz")
+        self.assertEqual(r.returncode, 127, r.stderr)
+        self.assertIn("exit=127 peak=0MB log=%s" % log, r.stdout); self.assertNotIn("Traceback", r.stderr)
+
     def test_helpers(self):
         sys.path.insert(0, str(BIN))
         import importlib.machinery, importlib.util
@@ -290,6 +380,65 @@ class ImpossibleLog(unittest.TestCase):
         head = subprocess.run(["git", "-C", str(self.d), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         self.assertIn("## #1 Fix flaky test", text); self.assertIn("## #2 Second", text); self.assertIn("Base commit: " + head, text)
         self.assertIn("Make the suite deterministic", text)
+
+    @unittest.skipIf(os.name == "nt", "the log is only locked on POSIX systems")
+    def test_workers_logging_at_once_lose_nothing(self):
+        self.add()
+        base = [sys.executable, str(BIN / "impossible-log")]
+        jobs = [base + ["add", "--file", str(self.log), "--dir", str(self.d), "--task", "Job %d." % i, "--prompt", "p", "--check", "c", "--output", "o"] for i in range(12)]
+        jobs += [base + ["rerun", "1", "--file", str(self.log), "--model", "m%d." % i, "--result", "r"] for i in range(12)]
+        running = [subprocess.Popen(j, stdout=subprocess.DEVNULL) for j in jobs]
+        self.assertEqual([p.wait(60) for p in running], [0] * 24)
+        text = self.log.read_text()
+        self.assertEqual([i for i in range(12) if "Job %d." % i not in text], [], "entries lost")
+        self.assertEqual([i for i in range(12) if "m%d." % i not in text], [], "reruns lost")
+        for n in range(1, 14):
+            self.assertEqual(text.count("\n## #%d " % n), 1, "entry number %d" % n)
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    @unittest.skipIf(os.name == "nt", "needs a file size limit")
+    def test_rerun_on_a_full_disk_keeps_the_log(self):
+        import resource
+        for i in range(4):
+            self.add(task="Task %d" % i, output="failed\n" * 500)
+        before = self.log.read_text()
+        r = subprocess.run([sys.executable, str(BIN / "impossible-log"), "rerun", "1", "--model", "m", "--result", "ok", "--file", str(self.log)], capture_output=True, text=True,
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096)))
+        self.assertEqual(self.log.read_text(), before, "the log was cut short")
+        self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    def test_a_log_that_cannot_be_used_is_a_clean_error(self):
+        folder = self.d / "folder.md"; folder.mkdir()
+        latin = self.d / "latin.md"; latin.write_bytes(b"## #1 caf\xe9\n- Reruns: none\n")
+        (self.d / "file").write_text("x")
+        for log in (folder, latin, self.d / "file" / "log.md"):
+            self.log = log
+            runs = [self.add()]
+            if log.exists():
+                runs += [tool("impossible-log", "list", "--file", log), tool("impossible-log", "rerun", "1", "--model", "m", "--result", "r", "--file", log)]
+            for r in runs:
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr); self.assertIn(str(log), r.stderr)
+        self.assertEqual(latin.read_bytes(), b"## #1 caf\xe9\n- Reruns: none\n")
+
+    @unittest.skipIf(os.name == "nt", "needs a POSIX pipe")
+    def test_a_reader_that_stops_early_is_not_a_log_error(self):
+        for n in (1, 5000):  # output that fits in the buffer, and output that does not
+            self.log.write_text("".join("## #%d Task\n" % i for i in range(1, n + 1)))
+            reader, writer = os.pipe(); os.close(reader)
+            r = subprocess.run([sys.executable, str(BIN / "impossible-log"), "list", "--file", str(self.log)], stdout=writer, stderr=subprocess.PIPE, text=True, timeout=60)
+            os.close(writer)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), "%d entries" % n)
+
+    @unittest.skipIf(os.name == "nt", "needs a POSIX shell")
+    def test_a_closed_output_is_not_an_error(self):
+        # Python sets sys.stdout to None. An exit code of 1 here would make a retry write the entry twice.
+        add = ("add", "--task", "t", "--prompt", "p", "--check", "c", "--output", "o")
+        for args in (add, ("list",)):
+            r = subprocess.run(["sh", "-c", '"$@" >&-', "sh", sys.executable, str(BIN / "impossible-log"), *args, "--file", str(self.log)], stderr=subprocess.PIPE, text=True, timeout=60)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args[0])
+        self.assertEqual(self.log.read_text().count("## #"), 1)
 
     def test_known_secrets_are_scrubbed(self):
         token = "gh" + "p_" + "a1B2" * 9
@@ -339,6 +488,55 @@ class ImpossibleLog(unittest.TestCase):
         self.add()
         self.assertIn("#1 Fix flaky test", tool("impossible-log", "list", "--file", self.log).stdout)
 
+    def test_header_is_written_once(self):
+        self.add(); self.add(task="Second")
+        text = self.log.read_text()
+        self.assertTrue(text.startswith("# Tasks not completed"), text[:80])
+        self.assertEqual(text.count("# Tasks not completed"), 1)
+
+    def test_words_containing_sk_dash_are_not_redacted(self):
+        self.assertEqual(self.add(prompt="fix the disk-space-monitoring-service").returncode, 0)
+        self.assertIn("fix the disk-space-monitoring-service", self.log.read_text())
+
+    def test_rerun_result_with_backslashes_is_stored_literally(self):
+        self.add()
+        r = tool("impossible-log", "rerun", "1", "--model", "m", "--result", r"regex \d+ in C:\new", "--file", self.log)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(r"regex \d+ in C:\new", self.log.read_text())
+
+
+class Regressions(unittest.TestCase):
+    def repo(self, files):
+        d = Path(tempfile.mkdtemp())
+        write(d, files)
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "i"]):
+            subprocess.run(["git", "-C", str(d), *args], check=True)
+        return d
+
+    def test_since_with_root_below_the_repository_top(self):
+        d = self.repo({"pkg/calc.py": "A = 1\n", "pkg/test_calc.py": "import calc\n"})
+        (d / "pkg/calc.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d / "pkg", "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
+
+
+    def test_since_ignores_diff_relative(self):
+        d = self.repo({"pkg/calc.py": "A = 1\n", "pkg/test_calc.py": "import calc\n"})
+        subprocess.run(["git", "-C", str(d), "config", "diff.relative", "true"], check=True)
+        (d / "pkg/calc.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d / "pkg", "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
+
+    def test_since_with_non_utf8_name_in_the_diff(self):
+        d = self.repo({"calc.py": "A = 1\n", "test_calc.py": "import calc\n"})
+        g = lambda *a, **k: subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, **k).stdout
+        blob = g("hash-object", "-w", "calc.py").strip()
+        # a Latin-1 name kept only in the index: some file systems refuse to create it
+        g("update-index", "-z", "--index-info", input=b"100644 " + blob + b"\ta\xf1o.txt\0")
+        g("commit", "-qm", "latin-1 name")
+        (d / "calc.py").write_text("A = 2\n")
+        r = tool("affected-tests", "--root", d, "--since", "HEAD")
+        self.assertEqual(r.stdout.split(), ["test_calc.py"], r.stderr)
 
 if __name__ == "__main__":
     unittest.main()

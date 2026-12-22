@@ -14,7 +14,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 ## Instalación
 
 ```sh
-git clone <este repositorio> && cd test-quality-kit && chmod +x bin/*
+git clone https://github.com/mateopinto56-go/test-quality-kit.git && cd test-quality-kit && chmod +x bin/*
 export PATH="$PWD/bin:$PATH"
 ```
 
@@ -22,16 +22,18 @@ Python 3.8+ y git. macOS o Linux (`tree-bounded-run` lee `ps`).
 
 ## Ejemplos
 
+La primera orden sale con 1 a propósito: el mutante `adult-boundary` sobrevive porque las pruebas del ejemplo nunca comprueban los 18 años. `npm test` representa tu propia orden de pruebas.
+
 ```sh
-mutate-check examples/mutants.example.json            # sale 1 si sobrevive un mutante
-affected-tests --since origin/main                     # lista los archivos de prueba afectados
+mutate-check examples/mutants.example.json
+affected-tests --since origin/main
 affected-tests --since origin/main --run -- python3 -m pytest -q
 tree-bounded-run --max-mem-mb 2048 --timeout 600 -- npm test
 impossible-log add --task "Flaky upload test" --prompt "Make it deterministic" --check "pytest -q" --output "1 failed"
 impossible-log rerun 1 --model model-x --result "passes now"
 ```
 
-Los códigos de salida están en el `--help` de cada herramienta (`tree-bounded-run`: 124 límite de tiempo, 125 tope de memoria; `mutate-check`: 1 sobrevivientes, 2 error de configuración).
+Sin `--run`, `affected-tests` solo lista los archivos de prueba afectados. Los códigos de salida están en el `--help` de cada herramienta (`tree-bounded-run`: 124 límite de tiempo, 125 tope de memoria; `mutate-check`: 1 sobrevivientes, 2 error de configuración).
 
 ## Límites
 

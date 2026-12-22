@@ -64,6 +64,9 @@ def main(argv=None):
     if not mutants:
         print("error: bad config: no mutants listed", file=sys.stderr)
         return 2
+    if not (isinstance(mutants, list) and all(isinstance(m, dict) and all(isinstance(m.get(k), str) for k in ("name", "file", "find", "replace")) for m in mutants)):
+        print("error: bad config: every mutant needs the strings name, file, find and replace", file=sys.stderr)
+        return 2
     selected = [m for m in mutants if a.only is None or m["name"] == a.only]
     if not selected:
         names = ", ".join(m["name"] for m in mutants)
