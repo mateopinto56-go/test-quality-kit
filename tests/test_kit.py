@@ -30,6 +30,10 @@ class MutateCheck(unittest.TestCase):
     GOOD = "import sys; sys.path.insert(0, 'src')\nimport unittest\nfrom calc import add, is_adult\nclass T(unittest.TestCase):\n    def test_add(self): self.assertEqual(add(2, 3), 5)\n    def test_age(self): self.assertTrue(is_adult(18)); self.assertFalse(is_adult(17))\nif __name__ == '__main__': unittest.main()\n"
     WEAK = GOOD.replace("self.assertTrue(is_adult(18)); ", "")
 
+    def test_shipped_example_runs_and_reports_one_survivor(self):
+        r = tool("mutate-check", BIN.parent / "examples" / "mutants.example.json")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("1 killed, 1 survived", r.stdout)
+
     def test_all_killed_exit_0(self):
         d = self.project(self.GOOD)
         r = tool("mutate-check", d / "m.json")
