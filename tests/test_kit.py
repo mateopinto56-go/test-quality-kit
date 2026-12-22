@@ -364,6 +364,12 @@ class ImpossibleLog(unittest.TestCase):
         self.add()
         self.assertIn("#1 Fix flaky test", tool("impossible-log", "list", "--file", self.log).stdout)
 
+    def test_header_is_written_once(self):
+        self.add(); self.add(task="Second")
+        text = self.log.read_text()
+        self.assertTrue(text.startswith("# Tasks not completed"), text[:80])
+        self.assertEqual(text.count("# Tasks not completed"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

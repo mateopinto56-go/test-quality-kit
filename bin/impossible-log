@@ -56,8 +56,9 @@ def cmd_add(a):
     entry = ("\n## #%d %s (%s)\n- Date: %s\n- Base commit: %s\n- Prompt:\n\n```text\n%s\n```\n- Check that failed: `%s`\n- Output:\n\n```text\n%s\n```\n%s- Reruns: none\n"
              % (n, fields["task"], dt.date.today().isoformat(), dt.datetime.now().isoformat(timespec="seconds"), head_commit(a.dir),
                 fields["prompt"], fields["check"], fields["output"][-4000:], ("- Context: %s\n" % fields["context"]) if fields["context"] else ""))
-    with open(path, "w" if not os.path.exists(path) else "a") as fh:
-        fh.write(text + entry if not os.path.exists(path) else entry)
+    new = not os.path.exists(path)
+    with open(path, "a") as fh:
+        fh.write(text + entry if new else entry)
     print("entry #%d added to %s" % (n, path))
     return 0
 
