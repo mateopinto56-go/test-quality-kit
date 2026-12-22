@@ -311,6 +311,30 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertIn("peak=0MB", r.stdout); self.assertNotIn("Traceback", r.stderr)
         self.assertIn("cannot run", r.stderr); self.assertIn("no-such-cmd-xyz", r.stderr)
 
+    def test_command_that_is_found_but_cannot_run_is_126(self):
+        d = Path(tempfile.mkdtemp())
+        plain, garbage = d / "plain.sh", d / "garbage"
+        plain.write_text("#!/bin/sh\n"); plain.chmod(0o644)  # no execute bit
+        garbage.write_bytes(b"\0\1\2\3"); garbage.chmod(0o755)  # not an executable format
+        for cmd in (plain, garbage):
+            with self.subTest(cmd=cmd.name):
+                r = self.run_tbr("--", cmd)
+                self.assertEqual(r.returncode, 126, r.stderr); self.assertIn("exit=126", r.stdout)
+                self.assertIn(str(cmd), r.stderr); self.assertNotIn("Traceback", r.stderr)
+
+    def test_failed_launch_does_not_print_the_arguments(self):
+        r = self.run_tbr("--", "no-such-cmd-xyz", "--token", "not-for-the-console")
+        self.assertEqual(r.returncode, 127); self.assertIn("no-such-cmd-xyz", r.stderr)
+        self.assertNotIn("not-for-the-console", r.stdout + r.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any file")
+    def test_failed_launch_does_not_read_the_log(self):
+        log = Path(tempfile.mkdtemp()) / "o.log"
+        log.write_text(""); log.chmod(0o200)  # can be written, cannot be read
+        r = self.run_tbr("--log", log, "--", "no-such-cmd-xyz")
+        self.assertEqual(r.returncode, 127, r.stderr)
+        self.assertIn("exit=127 peak=0MB log=%s" % log, r.stdout); self.assertNotIn("Traceback", r.stderr)
+
     def test_helpers(self):
         sys.path.insert(0, str(BIN))
         import importlib.machinery, importlib.util
