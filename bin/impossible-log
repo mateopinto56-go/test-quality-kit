@@ -137,7 +137,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         code = a.fn(a)
-        sys.stdout.flush()  # a closed pipe shows up here when the output is short
+        print(end="", flush=True)  # a closed pipe shows up here when the output is short; print also copes with no stdout at all
         return code
     except BrokenPipeError:  # the reader (head, less) stopped: the log is fine
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains again on exit

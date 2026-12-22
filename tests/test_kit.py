@@ -387,6 +387,15 @@ class ImpossibleLog(unittest.TestCase):
             os.close(writer)
             self.assertEqual((r.returncode, r.stderr), (0, ""), "%d entries" % n)
 
+    @unittest.skipIf(os.name == "nt", "needs a POSIX shell")
+    def test_a_closed_output_is_not_an_error(self):
+        # Python sets sys.stdout to None. An exit code of 1 here would make a retry write the entry twice.
+        add = ("add", "--task", "t", "--prompt", "p", "--check", "c", "--output", "o")
+        for args in (add, ("list",)):
+            r = subprocess.run(["sh", "-c", '"$@" >&-', "sh", sys.executable, str(BIN / "impossible-log"), *args, "--file", str(self.log)], stderr=subprocess.PIPE, text=True, timeout=60)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), args[0])
+        self.assertEqual(self.log.read_text().count("## #"), 1)
+
     def test_known_secrets_are_scrubbed(self):
         token = "gh" + "p_" + "a1B2" * 9
         key = "sk" + "-" + "Zy9X" * 8
