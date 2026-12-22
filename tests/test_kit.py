@@ -212,6 +212,14 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
 
+    def test_the_warning_for_settings_outside_the_root_says_what_is_not_selected(self):
+        write(self.d, {"p/test_b.py": "", "notes.txt": ""})
+        for name, told in (("requirements.txt", True), ("notes.txt", False)):
+            r = tool("affected-tests", "--root", "p", name, cwd=self.d)
+            self.assertEqual((r.returncode, r.stdout), (0, ""))
+            self.assertIn("warning: changed file is outside --root: " + name, r.stderr)
+            self.assertEqual("does not select all tests" in r.stderr, told, r.stderr)
+
     def test_changed_paths_are_normalized_to_the_project_root(self):
         expected = ["tests/test_core.py", "tests/test_util.py"]
         for path in ("pkg/core.py", self.d.name + "/pkg/core.py", self.d / "pkg/core.py"):
