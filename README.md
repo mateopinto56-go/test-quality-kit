@@ -23,15 +23,15 @@ Python 3.8+ and git. macOS or Linux (`tree-bounded-run` reads `ps`).
 ## Examples
 
 ```sh
-mutate-check examples/mutants.example.json            # exit 1 if a mutant survives
-affected-tests --since origin/main                     # list affected test files
+mutate-check examples/mutants.example.json
+affected-tests --since origin/main
 affected-tests --since origin/main --run -- python3 -m pytest -q
 tree-bounded-run --max-mem-mb 2048 --timeout 600 -- npm test
 impossible-log add --task "Flaky upload test" --prompt "Make it deterministic" --check "pytest -q" --output "1 failed"
 impossible-log rerun 1 --model model-x --result "passes now"
 ```
 
-Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap; `mutate-check`: 1 survivors, 2 setup error).
+Without `--run`, `affected-tests` only lists the affected test files. Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap; `mutate-check`: 1 survivors, 2 setup error).
 
 ## Limits
 
