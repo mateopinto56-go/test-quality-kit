@@ -25,12 +25,13 @@ def load(name):
 
 
 def running(text):
-    """True if a command line that contains text is still there after 2 seconds; the sleeps in the tests last longer."""
-    for _ in range(20):
-        if text not in subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout:
-            return False
+    """True if a command line that contains text is still there after 2 seconds; the sleeps in the tests last much longer."""
+    end = time.monotonic() + 2
+    while text in subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, check=True).stdout:
+        if time.monotonic() > end:
+            return True
         time.sleep(0.1)
-    return True
+    return False
 
 
 class MutateCheck(unittest.TestCase):
@@ -182,8 +183,8 @@ class MutateCheck(unittest.TestCase):
         m = load("mutate-check")
         with mock.patch.object(m.subprocess.Popen, "wait", side_effect=[RuntimeError("wait failed"), 0]):
             with self.assertRaises(RuntimeError):
-                m.run_command("exec sleep 8.3146", ".", 5)
-        self.assertFalse(running("sleep 8.3146"))
+                m.run_command("exec sleep 30.3146", ".", 5)
+        self.assertFalse(running("sleep 30.3146"))
 
     def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
         d = Path(tempfile.mkdtemp())
@@ -358,8 +359,8 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 124, r.stdout)
 
     def test_memory_is_checked_before_the_time_limit_even_with_a_long_poll(self):
-        code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(12)"
-        r = self.run_tbr("--max-mem-mb", "80", "--timeout", "5", "--poll", "15", "--", sys.executable, "-c", code)
+        code = "import time; time.sleep(2); b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(10)"
+        r = self.run_tbr("--max-mem-mb", "80", "--timeout", "6", "--poll", "15", "--", sys.executable, "-c", code)
         self.assertEqual(r.returncode, 125, r.stdout)
 
     def test_long_poll_does_not_delay_the_end_of_the_command(self):
@@ -380,9 +381,9 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_command_is_ended_when_it_can_no_longer_be_watched(self):
-        r = tool("tree-bounded-run", "--", "/bin/sleep", "8.3145", env={"PATH": tempfile.mkdtemp()})  # no ps there
+        r = tool("tree-bounded-run", "--", "/bin/sleep", "30.3145", env={"PATH": tempfile.mkdtemp()})  # no ps there
         self.assertNotEqual(r.returncode, 0)
-        self.assertFalse(running("sleep 8.3145"))
+        self.assertFalse(running("sleep 30.3145"))
 
     def test_memory_cap_kills_a_grandchild(self):
         code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
