@@ -240,6 +240,20 @@ class AffectedTests(unittest.TestCase):
         r = tool("affected-tests", "--root", self.d, "docs/readme.md", "--run", "--", "false")
         self.assertEqual(r.returncode, 0); self.assertIn("no affected tests", r.stdout)
 
+    def test_run_command_that_cannot_start(self):
+        plain = Path(tempfile.mkdtemp()) / "plain.sh"
+        plain.write_text("#!/bin/sh\n"); plain.chmod(0o644)
+        for cmd, code in ((["no-such-cmd-xyz", "not-for-the-console"], 127), ([plain], 126)):
+            with self.subTest(code=code):
+                r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", "--", *cmd)
+                self.assertEqual(r.returncode, code, r.stderr); self.assertNotIn("Traceback", r.stderr)
+                self.assertIn("cannot run %s" % cmd[0], r.stderr); self.assertNotIn("not-for-the-console", r.stderr)
+
+    def test_run_without_a_command_is_usage_error(self):
+        for tail in ([], ["--"]):
+            r = tool("affected-tests", "--root", self.d, "pkg/other.py", "--run", *tail)
+            self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("missing command", r.stderr)
+
     def test_usage_error_and_list_all(self):
         self.assertEqual(tool("affected-tests", "--root", self.d).returncode, 2)
         self.assertEqual(len(tool("affected-tests", "--root", self.d, "--list-all").stdout.split()), 4)

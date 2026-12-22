@@ -10,7 +10,7 @@ With --run the selected test files are appended to COMMAND (for example: --run -
 Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
 Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning.
 Limits: dynamic imports (importlib, __import__ with variables), plugins and data files are invisible to a static graph.
-Exit codes: 0 ok (with --run, the command's exit code), 2 usage error. Nothing selected prints nothing and exits 0.
+Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected prints nothing and exits 0.
 """
 import argparse, ast, fnmatch, os, subprocess, sys
 from pathlib import Path
@@ -132,6 +132,8 @@ def main(argv=None):
     ap.add_argument("--all-on", nargs="*", default=DEFAULT_ALL_ON)
     ap.add_argument("--list-all", action="store_true")
     a = ap.parse_args(argv)
+    if run_cmd == []:
+        ap.error("missing command after --run")
     root = os.path.realpath(a.root)
     if not os.path.isdir(root):
         ap.error(f"--root is not a directory: {root}")
@@ -167,7 +169,11 @@ def main(argv=None):
         if not chosen:
             print("no affected tests")
             return 0
-        return subprocess.run(run_cmd + chosen, cwd=root).returncode
+        try:
+            return subprocess.run(run_cmd + chosen, cwd=root).returncode
+        except OSError as e:  # same codes as the shell
+            print("affected-tests: cannot run %s: %s" % (run_cmd[0], e.strerror or e), file=sys.stderr)
+            return 127 if isinstance(e, FileNotFoundError) else 126
     for t in chosen:
         print(t)
     return 0
