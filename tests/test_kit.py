@@ -359,7 +359,9 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 124, r.stdout)
 
     def test_memory_is_checked_before_the_time_limit_even_with_a_long_poll(self):
-        code = "import time; time.sleep(2); b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(10)"
+        # it keeps using the memory: macOS compresses the pages of an idle process and its RSS drops
+        code = ("import time; time.sleep(2); b = bytearray(200 * 1024 * 1024); end = time.time() + 10\n"
+                "while time.time() < end: b[::4096] = b'x' * len(b[::4096]); time.sleep(0.05)")
         r = self.run_tbr("--max-mem-mb", "80", "--timeout", "6", "--poll", "15", "--", sys.executable, "-c", code)
         self.assertEqual(r.returncode, 125, r.stdout)
 
