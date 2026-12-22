@@ -370,6 +370,10 @@ class ImpossibleLog(unittest.TestCase):
         self.assertTrue(text.startswith("# Tasks not completed"), text[:80])
         self.assertEqual(text.count("# Tasks not completed"), 1)
 
+    def test_words_containing_sk_dash_are_not_redacted(self):
+        self.assertEqual(self.add(prompt="fix the disk-space-monitoring-service").returncode, 0)
+        self.assertIn("fix the disk-space-monitoring-service", self.log.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
