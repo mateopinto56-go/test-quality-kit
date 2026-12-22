@@ -157,6 +157,34 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_bad_timeout_is_a_config_error_and_nothing_runs(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "touch ran"
+        for bad in ("60", float("nan"), 0, -1, True):
+            with self.subTest(timeout=bad):
+                cfg["timeout"] = bad
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("timeout must be a number", r.stderr)
+                self.assertNotIn("Traceback", r.stderr); self.assertFalse((d / "ran").exists())
+
+    def test_timeout_can_be_null_infinite_or_huge(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "grep -q 'a + b' src/calc.py"; del cfg["mutants"][1]
+        for value in (None, float("inf"), 10 ** 9):
+            with self.subTest(timeout=value):
+                cfg["timeout"] = value
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("1 killed", r.stdout)
+
+    def test_command_is_ended_when_the_wait_fails(self):
+        m = load("mutate-check")
+        with mock.patch.object(m.subprocess.Popen, "wait", side_effect=[RuntimeError("wait failed"), 0]):
+            with self.assertRaises(RuntimeError):
+                m.run_command("exec sleep 8.3146", ".", 5)
+        self.assertFalse(running("sleep 8.3146"))
+
     def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
         d = Path(tempfile.mkdtemp())
         cfg = {"command": "true", "cwd": "does-not-exist", "timeout": 60, "mutants": []}
