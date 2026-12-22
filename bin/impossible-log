@@ -61,6 +61,18 @@ def lock(path):
 def replace_text(path, text):
     """Write a whole new copy and then swap it in, so a full disk or a crash cannot cost the entries already logged."""
     path = os.path.realpath(path)
+    with open(path, "r+b") as fh:  # a read-only log is refused, not replaced
+        old = fh.read()
+    if os.stat(path).st_nlink > 1 or not os.access(os.path.dirname(path), os.W_OK):
+        # A new copy would break the hard link or not fit in the folder: write here, and undo if it fails.
+        try:
+            with open(path, "r+") as fh:
+                fh.write(text); fh.truncate()
+        except BaseException:
+            with open(path, "r+b") as fh:
+                fh.write(old); fh.truncate()
+            raise
+        return
     fd, tmp = tempfile.mkstemp(prefix=".impossible-log-", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w") as fh:

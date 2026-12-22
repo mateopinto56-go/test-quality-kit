@@ -515,6 +515,29 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
         self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
 
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a user that file permissions stop")
+    def test_rerun_refuses_a_read_only_log(self):
+        self.add(); self.log.chmod(0o444)
+        before = self.log.read_text()
+        r = tool("impossible-log", "rerun", "1", "--model", "m", "--result", "ok", "--file", self.log)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.log.read_text(), before)
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    @unittest.skipIf(os.name == "nt", "needs a file size limit")
+    def test_rerun_reaches_every_name_of_a_hard_linked_log(self):
+        import resource
+        for i in range(4):
+            self.add(task="Task %d" % i, output="failed\n" * 500)
+        other = self.d / "other.md"; os.link(self.log, other)
+        args = [sys.executable, str(BIN / "impossible-log"), "rerun", "1", "--model", "m", "--result", "now passes", "--file", str(self.log)]
+        self.assertEqual(subprocess.run(args, stdout=subprocess.DEVNULL).returncode, 0)
+        self.assertIn("now passes", other.read_text())
+        before = other.read_text(); size = len(before.encode())
+        r = subprocess.run(args, capture_output=True, text=True, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (size, size)))
+        self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
+        self.assertEqual(self.log.read_text(), before); self.assertEqual(other.read_text(), before)
+
     def test_a_log_that_cannot_be_used_is_a_clean_error(self):
         folder = self.d / "folder.md"; folder.mkdir()
         latin = self.d / "latin.md"; latin.write_bytes(b"## #1 caf\xe9\n- Reruns: none\n")
