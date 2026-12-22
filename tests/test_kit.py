@@ -387,6 +387,12 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse(running("sleep 30.3145"))
 
+    def test_command_is_ended_when_ps_fails(self):
+        d = Path(tempfile.mkdtemp()); (d / "ps").write_text("#!/bin/sh\nexit 1\n"); (d / "ps").chmod(0o755)
+        r = tool("tree-bounded-run", "--max-mem-mb", "1", "--", "/bin/sleep", "4.6171", env={"PATH": "%s:%s" % (d, os.environ["PATH"])})
+        self.assertNotEqual(r.returncode, 0, r.stdout)  # it used to go on without a memory cap
+        self.assertFalse(running("sleep 4.6171"))
+
     def test_memory_cap_kills_a_grandchild(self):
         code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
         r = self.run_tbr("--max-mem-mb", "80", "--timeout", "60", "--poll", "0.1", "--", "sh", "-c", "%s -c \"%s\"" % (sys.executable, code))

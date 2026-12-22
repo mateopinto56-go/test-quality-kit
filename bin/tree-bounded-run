@@ -7,7 +7,8 @@ The resident memory (RSS) of the command and all its descendants is summed every
 Linux). If the total goes above --max-mem-mb, or the time limit passes, the whole tree gets SIGKILL. The full output goes
 to the log file; the console shows only the last --tail bytes and a final line "exit=<code> peak=<MB> log=<file>".
 Exit codes: the command's own; 124 time limit; 125 memory cap; 127 command not found;
-126 command found but it cannot be run; 2 usage error. Truncated console output proves nothing:
+126 command found but it cannot be run; 2 usage error;
+If ps fails, nothing can be measured: the command is killed and the exit code is 1. Truncated console output proves nothing:
 look at the exit code.
 --max-mem-mb, --timeout and --poll must be 0 or more; inf in --max-mem-mb or --timeout means no limit.
 Limit: sampling can miss a spike shorter than --poll; RSS counts shared pages once per process.
@@ -25,7 +26,7 @@ def limit(text):
 
 
 def process_table():
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, check=True).stdout
     table = {}
     for line in out.splitlines():
         p = line.split()
