@@ -428,6 +428,10 @@ class TreeBoundedRun(unittest.TestCase):
                 self.assertEqual(self.signalled(sig, seconds), 128 + sig)
                 self.assertFalse(running("sleep " + seconds))
 
+    def test_a_signal_that_comes_while_popen_holds_its_lock_does_not_hang(self):
+        p = subprocess.run([sys.executable, str(BIN.parent / "tests" / "signal_at_lock.py"), str(BIN / "tree-bounded-run"), "--", "sleep", "31.4175"], timeout=20)
+        self.assertEqual(p.returncode, 143); self.assertFalse(running("sleep 31.4175"))
+
     def test_nohup_keeps_the_command_when_the_terminal_closes(self):
         self.assertEqual(self.signalled(signal.SIGHUP, "3.4173", "nohup"), 0)
         self.assertEqual(self.signalled(signal.SIGTERM, "31.4174", "nohup"), 143)  # only the hangup is ignored

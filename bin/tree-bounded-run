@@ -95,9 +95,10 @@ def main(argv=None):
         ap.error("--tail must be 0 or more")
     if a.poll == float("inf"):
         ap.error("--poll must be a finite number of seconds")
-    for s in (signal.SIGTERM, signal.SIGHUP):
+    stopped = []  # the handler only takes note: an exception inside Popen.wait can leave its lock taken, and then it waits forever
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         if signal.getsignal(s) != signal.SIG_IGN:  # nohup
-            signal.signal(s, lambda n, _: sys.exit(128 + n))
+            signal.signal(s, lambda n, _: stopped.append(n))
     if a.log:
         log = a.log
     else:
@@ -113,6 +114,8 @@ def main(argv=None):
         if launch_error is None:
             try:
                 while child.poll() is None:
+                    if stopped:
+                        raise KeyboardInterrupt if stopped[0] == signal.SIGINT else SystemExit(128 + stopped[0])
                     mb = tree_rss_mb(child.pid)
                     peak = max(peak, mb)
                     if mb > a.max_mem_mb:
@@ -120,10 +123,12 @@ def main(argv=None):
                     left = a.timeout - (time.time() - start)
                     if left <= 0:
                         kill_tree(child.pid); child.wait(); code = 124; break
-                    try:
-                        child.wait(min(a.poll, left))  # never past the time limit, nor past the end of the command
-                    except subprocess.TimeoutExpired:
-                        pass
+                    until = time.time() + min(a.poll, left)  # never past the time limit, nor past the end of the command
+                    while not stopped and time.time() < until:
+                        try:
+                            child.wait(max(0, min(0.05, until - time.time()))); break
+                        except subprocess.TimeoutExpired:
+                            pass
             except BaseException:  # nobody is watching the limits any more: do not leave the command running
                 kill_tree(child.pid); child.wait()
                 raise
