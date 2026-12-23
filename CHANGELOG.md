@@ -4,7 +4,19 @@
 
 ### Fixed
 
-- `impossible-log` hides a key that starts with `sk-` again when a letter or a digit comes right before it, as in `\nsk-…`, `%3Dsk-…` or colored terminal output.
-  `main` stopped doing it on 22 December 2026 at 21:37 UTC (commit 69c7598). No released version has this problem, and v0.1.0 hides those keys.
-  If you logged tasks with a copy of `main` taken since then and before this fix, read your log and replace any key you find in it.
+`impossible-log` could write a secret to the log without hiding it. There were three cases:
+
+- A key that starts with `sk-`, when a letter or a digit comes right before it, as in `\nsk-…`, `%3Dsk-…` or colored terminal output. Only in `main`, since 22 December 2026 at 21:37 UTC (commit 69c7598).
+- A password or a second `Bearer` key, when it comes after `bearer` and words such as `disk-space-monitor-service.password=…`. Only in `main`, since the same commit.
+- The value after a long name that contains `sk-`, such as `risk-engine-prod-api_key=…` or `disk-monitor-service_password=…`. In v0.1.0 and in `main`.
+
+If you used `impossible-log` in v0.1.0 or in a copy of `main`, read your whole log, and do not search only for `sk-`.
+If you find a key or a password, revoke it where it was issued and create a new one. Then remove it from the log.
+If you shared or committed the log, deleting the text is not enough.
+
+Also fixed:
+
 - `impossible-log rerun` keeps the group and the permissions of the log. While it writes, it keeps a whole copy next to the log. If it is cut short, the next use of `impossible-log` says where the copy is and stops.
+- `affected-tests` no longer says that a link inside `--root` is outside when `--root` is itself a link.
+
+The notes of the v0.2.0 release list the other changes, such as the new exit codes.
