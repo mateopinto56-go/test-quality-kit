@@ -19,6 +19,7 @@ If you shared or committed the log, deleting the text is not enough.
 Also fixed:
 
 - `impossible-log` still refuses every entry that v0.1.0 or `main` refused. One case that v0.1.0 stored is now refused, as in `main`: a long key that starts with `sk-` right after a letter or a digit.
+- A password made only of lowercase words that starts with disk, task, risk, desk or mask, such as `desk-lamp-orange-river`, stays in sight unless something on the same line, at most 200 characters before it, marks it as a password (`password`, `token`, `=`, `:`, `-p`, a user in a URL). v0.1.0 hid it. To hide it, write `password=` right before it, or remove it.
 - `impossible-log rerun` keeps the group and the permissions of the log. While it writes, it keeps a whole copy next to the log. If it is cut short, the next use of `impossible-log` says where the copy is and stops. If it is cut short while it saves that copy, the log is intact, but a hidden file whose name starts with `.impossible-log-` can stay next to it. Delete it.
 - `affected-tests` no longer says that a link inside `--root` is outside when `--root` is itself a link.
 

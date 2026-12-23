@@ -774,7 +774,11 @@ class ImpossibleLog(unittest.TestCase):
         words = "desk-lamp-orange-river"
         for out in ("--password " + words, "mysql://root:%s@db.example/app" % words, "'password' => '%s'" % words, r'{\"password\": \"%s\"}' % words,
                     "DB_PASS=" + words, "AWS_SECRET_ACCESS_KEY=" + words, "mysql -u root -p " + words, "sshpass -p" + words, "curl --user root:" + words,
-                    "--api-key " + words, "Authorization: Basic " + words, "Cookie: id=" + words, "DB_PW='%s'" % words):
+                    "--api-key " + words, "Authorization: Basic " + words, "Cookie: id=" + words, "DB_PW='%s'" % words,
+                    "PRIVATE_KEY=" + words, "ACCESS_KEY=" + words, "SIGNING_KEY=" + words, "encryption_key: " + words, "https://h/?key=" + words,
+                    "credentials: " + words, "DB_CRED=" + words, "auth=" + words, "X-Auth: " + words, '{"auth":{"key":"%s"}}' % words, 'psk="%s"' % words,
+                    "PIN=" + words, "DB_PW_PROD=" + words, "admin:" + words, "root:%s@db.example:5432" % words, "curl -uroot:%s h" % words,
+                    "redis-cli -a " + words, "IDENTIFIED BY '%s'" % words):
             with self.subTest(out):
                 self.log = self.d / "one.md"
                 self.assertEqual(self.add(output=out).returncode, 0)

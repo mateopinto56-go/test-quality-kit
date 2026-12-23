@@ -33,7 +33,7 @@ NAME = r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*"""
 VALUE = NAME + r"""([=:]\s*(?:"[^"\n]*"|'[^'\n]*'|\S+))"""
 OPEN = NAME + r"""([=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?|\S+))"""
 # Something before them on the line says that the plain words can be a password: its name, a user in a URL, "-u" or "-p".
-MAYBE_PASSWORD = re.compile(r"(?i)(?:pass|pwd|pw\W|secret|token|api[_-]?key|authorization|cookie|session)|://[^/\s]*$|(?:-[up]|--user)[\s=]+\S*$")
+MAYBE_PASSWORD = re.compile(r"(?i)(?:pass|pwd|pw(?:\W|_)|secret|token|api[_-]?key|cred|auth|identified by|cookie|session)|://[^/\s]*$|(?:-[aup]|--user)[\s=]+\S*$|\s-u\S*$|[=:]\s*\\?[\x22\x27]?[a-z]{2}$")
 KEY_LETTERS = re.compile(r"[A-Za-z0-9+/=~._\-]*")
 LONG_RUN = re.compile(r"[A-Za-z0-9_\-+/]{40,}")
 WORD_EDGE = re.compile(r"\b")
