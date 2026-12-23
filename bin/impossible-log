@@ -21,7 +21,8 @@ except ImportError:  # Windows: no lock, one worker at a time
 sys.dont_write_bytecode = True
 
 # "disk-space-usage-report" is not a key: disk, task, risk, desk or mask at the start of a word, then only short lowercase
-# words up to the end, 20 at most. Anything else with "sk-" is redacted, whatever comes before it.
+# words up to the end, 20 at most, and no sign of a password before it on the line (MAYBE_PASSWORD).
+# Anything else with "sk-" is redacted, whatever comes before it.
 PLAIN_WORDS = re.compile(r"(?<=(?<![\\%\w])(?:di|ta|ri|de|ma))sk(?:-[a-z]{1,14}){1,20}(?![A-Za-z0-9_\-])")
 KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
 SK = r"sk-[A-Za-z0-9_\-]{16,}"
@@ -31,8 +32,11 @@ KEYS = [r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[ab
 NAME = r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*"""
 VALUE = NAME + r"""([=:]\s*(?:"[^"\n]*"|'[^'\n]*'|\S+))"""
 OPEN = NAME + r"""([=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?|\S+))"""
+# Something before them on the line says that the plain words can be a password: its name, a user in a URL, "-u" or "-p".
+MAYBE_PASSWORD = re.compile(r"(?i)(?:pass|pwd|pw\W|secret|token|api[_-]?key|authorization|cookie|session)|://[^/\s]*$|(?:-[up]|--user)[\s=]+\S*$")
 KEY_LETTERS = re.compile(r"[A-Za-z0-9+/=~._\-]*")
-SUSPICIOUS = re.compile(r"\b(?=[A-Za-z0-9_\-+/]*\d)(?=[A-Za-z0-9_\-+/]*[A-Za-z])[A-Za-z0-9_\-+/]{40,}={0,2}")
+LONG_RUN = re.compile(r"[A-Za-z0-9_\-+/]{40,}")
+WORD_EDGE = re.compile(r"\b")
 
 
 def in_turn(text, patterns, hidden):
@@ -67,12 +71,15 @@ def scrub(text):
     rest, place = in_turn(text, [KEY_BLOCK], hidden)
     for pat in KEYS + [OPEN]:
         done = 0
-        for m in re.finditer("(?=(%s))" % pat, rest):
+        # At most 4096 letters from each place, or a long line that repeats a name takes minutes. The two ways above have no limit.
+        for m in re.finditer("(?=(%s))" % pat.replace(",}", ",4096}").replace(r"\S+", r"\S{1,4096}"), rest):
             for i in place[max(done, m.start(m.re.groups)):m.end(1)]:
                 hidden[i] = 1
             done = max(done, m.end(1))
     for m in PLAIN_WORDS.finditer(text):
-        if set(hidden[m.start():m.end()]) == {2}:  # no other pattern took any of these words
+        line = max(m.start() - 200, text.rfind("\n", 0, m.start()) + 1)
+        # Show them if no other pattern took any of these words and nothing before them names a password.
+        if set(hidden[m.start():m.end()]) == {2} and not MAYBE_PASSWORD.search(text, line, m.start()):
             hidden[m.start():m.end()] = bytes(m.end() - m.start())
     hidden = bytearray(map(bool, hidden))
     for m in re.finditer(b"\1+", bytes(hidden)):  # the rest of a key cut at a letter that its pattern does not take
@@ -86,7 +93,12 @@ def scrub(text):
 
 
 def looks_secret(text):
-    return bool(SUSPICIOUS.search(text))
+    """Say if there are 40 or more letters of a key in a row, from the edge of a word, with a letter and a digit among them."""
+    for run in LONG_RUN.finditer(text):
+        edge = WORD_EDGE.search(text, run.start(), run.end())  # the first one is enough: from any later edge there is less
+        if edge and run.end() - edge.start() >= 40 and re.search("[A-Za-z]", text[edge.start():run.end()]) and re.search(r"\d", text[edge.start():run.end() + 1]):
+            return True
+    return False
 
 
 def log_path(a):

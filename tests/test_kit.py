@@ -770,6 +770,25 @@ class ImpossibleLog(unittest.TestCase):
             with self.subTest(out):
                 self.assertEqual(self.add(output=out).returncode, 2); self.assertFalse(self.log.exists())
 
+    def test_a_password_made_of_plain_words_is_hidden(self):
+        words = "desk-lamp-orange-river"
+        for out in ("--password " + words, "mysql://root:%s@db.example/app" % words, "'password' => '%s'" % words, r'{\"password\": \"%s\"}' % words,
+                    "DB_PASS=" + words, "AWS_SECRET_ACCESS_KEY=" + words, "mysql -u root -p " + words, "sshpass -p" + words, "curl --user root:" + words,
+                    "--api-key " + words, "Authorization: Basic " + words, "Cookie: id=" + words, "DB_PW='%s'" % words):
+            with self.subTest(out):
+                self.log = self.d / "one.md"
+                self.assertEqual(self.add(output=out).returncode, 0)
+                text = self.log.read_text(); self.log.unlink()
+                self.assertNotIn("lamp", text); self.assertIn("[REDACTED]", text)
+
+    def test_a_long_line_that_repeats_a_name_does_not_take_long(self):
+        for piece in ("disk-", "token=","password=", "xoxb" + "-", "&token=abc123&id=7", 'token="\\"', "token=bearer "):
+            with self.subTest(piece):
+                self.log = self.d / "one.md"
+                start = time.monotonic()
+                self.assertIn(self.add(output=(piece * 120000)[:120000]).returncode, (0, 2))
+                self.assertLess(time.monotonic() - start, 4)
+
     def test_only_plain_words_after_disk_or_task_are_kept(self):
         words = "disk-space-usage-report low-disk-space-monitoring task-queue-worker-restart risk-model-configuration"
         self.assertEqual(self.add(output=words, prompt="di" + "sk" + "-space-usage-" + "Zy9X" * 5).returncode, 0)
