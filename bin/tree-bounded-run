@@ -27,7 +27,7 @@ def limit(text):
 
 
 def process_table():
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True, check=True, start_new_session=True).stdout  # its own session: a Ctrl-C must not end ps
     table = {}
     for line in out.splitlines():
         p = line.split()
@@ -95,10 +95,6 @@ def main(argv=None):
         ap.error("--tail must be 0 or more")
     if a.poll == float("inf"):
         ap.error("--poll must be a finite number of seconds")
-    stopped = []  # the handler only takes note: an exception inside Popen.wait can leave its lock taken, and then it waits forever
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        if signal.getsignal(s) != signal.SIG_IGN:  # nohup
-            signal.signal(s, lambda n, _: stopped.append(n))
     if a.log:
         log = a.log
     else:
@@ -107,6 +103,10 @@ def main(argv=None):
     start, peak, code = time.time(), 0.0, None
     launch_error = None
     with open(log, "wb") as fh:
+        stopped, before = [], {}  # the handler only takes note: an exception inside Popen.wait can leave its lock taken, and then it waits forever
+        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            if signal.getsignal(s) != signal.SIG_IGN:  # nohup
+                before[s] = signal.signal(s, lambda n, _: stopped.append(n))
         try:
             child = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as exc:  # same codes as the shell
@@ -123,10 +123,10 @@ def main(argv=None):
                     left = a.timeout - (time.time() - start)
                     if left <= 0:
                         kill_tree(child.pid); child.wait(); code = 124; break
-                    until = time.time() + min(a.poll, left)  # never past the time limit, nor past the end of the command
-                    while not stopped and time.time() < until:
+                    until = time.monotonic() + min(a.poll, left)  # never past the time limit, nor past the end of the command
+                    while not stopped and time.monotonic() < until:
                         try:
-                            child.wait(max(0, min(0.05, until - time.time()))); break
+                            child.wait(max(0, min(0.05, until - time.monotonic()))); break
                         except subprocess.TimeoutExpired:
                             pass
             except BaseException:  # nobody is watching the limits any more: do not leave the command running
@@ -134,6 +134,8 @@ def main(argv=None):
                 raise
             if code is None:
                 code = child.returncode if child.returncode >= 0 else 128 - child.returncode
+    for s in before:
+        signal.signal(s, before[s])  # the command is over: from here a signal ends this program as usual
     if launch_error is not None:
         print("tree-bounded-run: cannot run %s: %s" % (cmd[0], launch_error.strerror or launch_error), file=sys.stderr)
         print("\nexit=%d peak=%.0fMB log=%s" % (code, peak, log))

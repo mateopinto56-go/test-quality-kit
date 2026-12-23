@@ -30,7 +30,10 @@ def run_command(cmd, cwd, timeout):
             os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        p.wait()
+        try:
+            p.wait(timeout=5)  # a Ctrl-C at the wrong moment leaves the lock of Popen taken: never wait here without a limit
+        except subprocess.TimeoutExpired:
+            pass
         if isinstance(e, subprocess.TimeoutExpired):
             return 124
         raise

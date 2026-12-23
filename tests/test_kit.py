@@ -432,6 +432,36 @@ class TreeBoundedRun(unittest.TestCase):
         p = subprocess.run([sys.executable, str(BIN.parent / "tests" / "signal_at_lock.py"), str(BIN / "tree-bounded-run"), "--", "sleep", "31.4175"], timeout=20)
         self.assertEqual(p.returncode, 143); self.assertFalse(running("sleep 31.4175"))
 
+    def test_a_signal_still_ends_it_when_nobody_reads_its_output(self):
+        d = Path(tempfile.mkdtemp())  # the command is over and the last write waits for a full pipe
+        p = subprocess.Popen([sys.executable, str(BIN / "tree-bounded-run"), "--tail", "1000000", "--log", str(d / "log"), "--", "sh", "-c", "head -c 900000 /dev/zero; touch '%s'" % (d / "done")], stdout=subprocess.PIPE)
+        while not (d / "done").exists():
+            self.assertIsNone(p.poll()); time.sleep(0.05)
+        time.sleep(1); p.send_signal(signal.SIGTERM)
+        try: self.assertEqual(p.wait(10), -signal.SIGTERM)
+        finally: p.kill(); p.stdout.close(); p.wait()
+
+    def test_a_signal_to_the_whole_group_does_not_look_like_a_ps_failure(self):
+        for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, -signal.SIGINT)):  # Ctrl-C reaches every process of the terminal, ps too
+            with self.subTest(sig.name):
+                d = Path(tempfile.mkdtemp()); (d / "ps").write_text("#!/bin/sh\ntouch '%s'\nsleep 1\nexec /bin/ps \"$@\"\n" % (d / "in-ps")); (d / "ps").chmod(0o755)
+                p = subprocess.Popen([sys.executable, str(BIN / "tree-bounded-run"), "--", "sleep", "31.4176"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                     env={**os.environ, "PATH": "%s:%s" % (d, os.environ["PATH"])}, start_new_session=True)
+                while not (d / "in-ps").exists():
+                    self.assertIsNone(p.poll()); time.sleep(0.05)
+                os.killpg(p.pid, sig)
+                err = p.communicate(timeout=60)[1]
+                self.assertEqual(p.returncode, code, err); self.assertNotIn("CalledProcessError", err)
+                self.assertFalse(running("sleep 31.4176"))
+
+    def test_mutate_check_ends_when_popen_keeps_its_lock(self):
+        m = load("mutate-check")
+        p = mock.Mock(pid=2 ** 22 + 1); p.wait.side_effect = [KeyboardInterrupt, subprocess.TimeoutExpired("x", 5)]
+        with mock.patch.object(m.subprocess, "Popen", return_value=p), mock.patch.object(m.os, "killpg", side_effect=ProcessLookupError):
+            with self.assertRaises(KeyboardInterrupt):
+                m.run_command("true", ".", 9)
+        self.assertIsNotNone(p.wait.call_args[1].get("timeout"))
+
     def test_nohup_keeps_the_command_when_the_terminal_closes(self):
         self.assertEqual(self.signalled(signal.SIGHUP, "3.4173", "nohup"), 0)
         self.assertEqual(self.signalled(signal.SIGTERM, "31.4174", "nohup"), 143)  # only the hangup is ignored
