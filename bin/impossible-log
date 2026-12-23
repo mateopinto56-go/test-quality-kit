@@ -9,6 +9,7 @@ Each entry keeps the literal prompt, the git commit the work started from (HEAD 
 output (its last 4000 characters; a rerun result keeps its first 300). Known secret patterns are scrubbed; if something that still looks like a secret remains after scrubbing, the entry
 is REFUSED (exit 2) and nothing is written. Entries are only ever added; "rerun" appends to the "Reruns" line of entry N.
 While it writes, "rerun" keeps a whole copy next to the log. If it is cut short, the next use says where the copy is and stops.
+If it is cut short while it saves that copy, the log is intact, but a hidden file whose name starts with .impossible-log- can stay next to it. Delete it.
 Default file: ./IMPOSSIBLE.md (or $IMPOSSIBLE_LOG).
 Exit codes: 0 ok, 2 usage error, refused entry, or a log that cannot be read or written.
 """
@@ -25,7 +26,8 @@ PLAIN_WORDS = r"(?<=(?<![\\%\w])(?:di|ta|ri|de|ma))sk(?:-[a-z]{1,14}){1,20}(?![A
 KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
 SECRETS = [
     r"(?!%s)sk-[A-Za-z0-9_\-]{16,}" % PLAIN_WORDS, r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[abp]-[A-Za-z0-9\-]{10,}",
-    r"AKIA[0-9A-Z]{16}", r"(?i:bearer\s+[A-Za-z0-9._\-]{16,})", r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"\n]*"?|'[^'\n]*'?|\S+)""",
+    r"AKIA[0-9A-Z]{16}", r"(?i:bearer\s+[A-Za-z0-9._\-]{16,})", r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?|\S+)""",
+    r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?!"[^"\n]*"|'[^'\n]*')\S+(?:(?<=(?i:bearer))\s+(?=[A-Za-z0-9._\-]{16})\S+)*""",
 ]
 SUSPICIOUS = re.compile(r"\b(?=[A-Za-z0-9_\-+/]*\d)(?=[A-Za-z0-9_\-+/]*[A-Za-z])[A-Za-z0-9_\-+/]{40,}={0,2}")
 

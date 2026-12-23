@@ -711,6 +711,9 @@ class ImpossibleLog(unittest.TestCase):
                     '{"desk-booking-app2-secret": "' + value + '"}',
                     "auth.type=bearer\ndisk-space-monitor-service.password=" + value,
                     "Bearer abcdEFGH12345678.risk-assessment-notes.Bearer " + other,
+                    "X-Auth-Token: Bearer aGVsbG8gd29ybGQx+" + value + "==",
+                    "token=bearer abcdEFGH12345678~" + value,
+                    "api_key: Bearer abcdEFGH12345678.abc:" + value,
                     "token='not closed password='" + value + "'",
                     "token='not closed " + value,
                     'password="-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY----- ' + value + '"'):

@@ -16,7 +16,7 @@ If you shared or committed the log, deleting the text is not enough.
 
 Also fixed:
 
-- `impossible-log rerun` keeps the group and the permissions of the log. While it writes, it keeps a whole copy next to the log. If it is cut short, the next use of `impossible-log` says where the copy is and stops.
+- `impossible-log rerun` keeps the group and the permissions of the log. While it writes, it keeps a whole copy next to the log. If it is cut short, the next use of `impossible-log` says where the copy is and stops. If it is cut short while it saves that copy, the log is intact, but a hidden file whose name starts with `.impossible-log-` can stay next to it. Delete it.
 - `affected-tests` no longer says that a link inside `--root` is outside when `--root` is itself a link.
 
 The notes of the v0.2.0 release list the other changes, such as the new exit codes.
