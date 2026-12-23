@@ -4,11 +4,12 @@
 
 ### Fixed
 
-`impossible-log` could write a secret to the log without hiding it. There were three cases:
+`impossible-log` could write a secret to the log without hiding it. There were four cases:
 
 - A key that starts with `sk-`, when a letter or a digit comes right before it, as in `\nsk-…`, `%3Dsk-…` or colored terminal output. Only in `main`, since 22 December 2026 at 21:37 UTC (commit 69c7598).
 - A password or a second `Bearer` key, when it comes after `bearer` and words such as `disk-space-monitor-service.password=…`. Only in `main`, since the same commit.
 - The value after a long name that contains `sk-`, such as `risk-engine-prod-api_key=…` or `disk-monitor-service_password=…`. In v0.1.0 and in `main`.
+- The rest of a `Bearer` key from the first character such as `+`, `/`, `=` or `~`, as in `Authorization: Bearer …+…`. In v0.1.0 and in `main`.
 
 If you used `impossible-log` in v0.1.0 or in a copy of `main`, read your whole log, and do not search only for `sk-`.
 If you find a key or a password, revoke it where it was issued and create a new one. Then remove it from the log.
