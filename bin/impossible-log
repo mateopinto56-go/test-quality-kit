@@ -20,20 +20,33 @@ except ImportError:  # Windows: no lock, one worker at a time
 sys.dont_write_bytecode = True
 
 # "disk-space-usage-report" is not a key: disk, task, risk, desk or mask at the start of a word, then only short lowercase
-# words up to the end. Anything else with "sk-" is redacted, whatever comes before it.
-PLAIN_WORDS = r"(?<=(?<![\\%\w])(?:di|ta|ri|de|ma))sk(?:-[a-z]{1,14})+(?![A-Za-z0-9_\-])"
+# words up to the end, 20 at most. Anything else with "sk-" is redacted, whatever comes before it.
+PLAIN_WORDS = r"(?<=(?<![\\%\w])(?:di|ta|ri|de|ma))sk(?:-[a-z]{1,14}){1,20}(?![A-Za-z0-9_\-])"
+KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
 SECRETS = [
     r"(?!%s)sk-[A-Za-z0-9_\-]{16,}" % PLAIN_WORDS, r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[abp]-[A-Za-z0-9\-]{10,}",
-    r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
-    r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}", r"""(?i)(password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"\n]*"|'[^'\n]*'|\S+)""",
+    r"AKIA[0-9A-Z]{16}", r"(?i:bearer\s+[A-Za-z0-9._\-]{16,})", r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"\n]*"?|'[^'\n]*'?|\S+)""",
 ]
 SUSPICIOUS = re.compile(r"\b(?=[A-Za-z0-9_\-+/]*\d)(?=[A-Za-z0-9_\-+/]*[A-Za-z])[A-Za-z0-9_\-+/]{40,}={0,2}")
 
 
 def scrub(text):
+    text = re.sub(KEY_BLOCK, "[REDACTED]", text)  # first: it can span lines in the middle of a quoted value
+    # Then every pattern reads the same text and matches may overlap, so a long match cannot swallow the name of the secret after it.
+    spans = []
     for pat in SECRETS:
-        text = re.sub(pat, lambda m: "[REDACTED]" if not m.group(0).lower().startswith(("password", "passwd", "secret", "token", "api")) else re.split(r"[=:]", m.group(0), 1)[0] + "=[REDACTED]", text)
-    return text
+        for m in re.finditer("(?=(%s))" % pat, text):
+            start, end = m.span(1)
+            if m.group(1).lower().startswith(("password", "passwd", "secret", "token", "api")):  # keep the name
+                spans.append((start + re.search("[=:]", m.group(1)).start(), end, "=[REDACTED]"))
+            else:
+                spans.append((start, end, "[REDACTED]"))
+    out, done = [], 0
+    for start, end, mark in sorted(spans):
+        if start >= done:
+            out += [text[done:start], mark]
+        done = max(done, end)
+    return "".join(out) + text[done:]
 
 
 def looks_secret(text):

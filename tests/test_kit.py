@@ -694,6 +694,22 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual([k for k in keys if k in text], [])
         self.assertEqual(text.count("[REDACTED]"), len(before) * len(keys) + 1)
 
+    def test_what_one_pattern_hides_does_not_hide_the_next_secret_from_the_others(self):
+        value, other = "Invented" + "-99", "Invented" + "Invented" + "9999"
+        for out in ("helm --set risk-engine-prod-api_key=" + value,
+                    "disk-monitor-service_password=" + value,
+                    '{"desk-booking-app2-secret": "' + value + '"}',
+                    "auth.type=bearer\ndisk-space-monitor-service.password=" + value,
+                    "Bearer abcdEFGH12345678.risk-assessment-notes.Bearer " + other,
+                    "token='not closed password='" + value + "'",
+                    "token='not closed " + value,
+                    'password="-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY----- ' + value + '"'):
+            with self.subTest(out):
+                self.log = self.d / "one.md"
+                self.assertEqual(self.add(output=out).returncode, 0)
+                text = self.log.read_text(); self.log.unlink()
+                self.assertNotIn(value, text); self.assertNotIn(other, text); self.assertIn("[REDACTED]", text)
+
     def test_only_plain_words_after_disk_or_task_are_kept(self):
         words = "disk-space-usage-report low-disk-space-monitoring task-queue-worker-restart risk-model-configuration"
         self.assertEqual(self.add(output=words, prompt="di" + "sk" + "-space-usage-" + "Zy9X" * 5).returncode, 0)
