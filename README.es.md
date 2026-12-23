@@ -13,6 +13,8 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 
 > **Problema conocido (22 de diciembre de 2026):** en las copias de `main` bajadas ese día después de las 21:37 UTC, `impossible-log` puede guardar sin tapar una clave que empieza por `sk-`. Pasa cuando justo antes de la clave hay una letra o una cifra, como en `\nsk-…`, `%3Dsk-…` o en una salida de terminal con colores. La v0.1.0 no tiene este problema: `git checkout v0.1.0`. Si registraste tareas con una de esas copias, revisa tu registro y cambia cualquier clave que encuentres.
 
+> **Problema conocido (todas las versiones desde la v0.1.0):** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, pierdes lo que tenía. Por ejemplo, `tree-bounded-run --log datos.txt -- sort datos.txt` deja `datos.txt` vacío y sale con 0. Para evitarlo, pon en `--log` el nombre de un archivo nuevo, o no uses `--log`: el registro va entonces a un archivo temporal nuevo.
+
 ## Instalación
 
 ```sh
