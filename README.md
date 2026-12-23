@@ -13,6 +13,8 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 
 > **Known problem (22 December 2026):** in copies of `main` taken after 21:37 UTC on that day, `impossible-log` can save a key that starts with `sk-` without hiding it. It happens when a letter or a digit comes right before the key, as in `\nsk-…`, `%3Dsk-…` or colored terminal output. v0.1.0 does not have this problem: `git checkout v0.1.0`. If you logged tasks with one of those copies, read your log and replace any key you find in it.
 
+> **Known problem (all versions since v0.1.0):** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, you lose what was in it. For example, `tree-bounded-run --log data.txt -- sort data.txt` leaves `data.txt` empty and exits with 0. To avoid it, give `--log` the name of a new file, or leave `--log` out: the log then goes to a new temporary file.
+
 ## Install
 
 ```sh
