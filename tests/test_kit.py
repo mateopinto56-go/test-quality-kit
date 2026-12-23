@@ -723,6 +723,44 @@ class ImpossibleLog(unittest.TestCase):
                 text = self.log.read_text(); self.log.unlink()
                 self.assertNotIn(value, text); self.assertNotIn(other, text); self.assertIn("[REDACTED]", text)
 
+    def test_no_part_of_a_key_that_v0_1_0_or_main_kept_out_is_written(self):
+        # Invented keys in random text. The first 12 came out of a comparison with both versions.
+        for key, out in (
+                ('9rE4wi1MM5SdvSTr/PcnQfbEJ7jRg+9TOVwV5jNtqS5',
+                 ', RiN.task-a-notes-`Basic "1okeQfevMP7GSkPL.C3XNpza+vI6x=="`\xe9}risk-assessment-Bearer 9rE4wi1MM5SdvSTr/PcnQfbEJ7jRg+9TOVwV5jNtqS5\x1b[0m'),
+                ('NPQyfS8OsIAGHH57+mXzZa02QTyFF8+1nuh+cG1xf1hx==',
+                 ' D4\x1b[31m"token": Token d1PUfA5h.vJChZe.pa9IAXQkmask-a_v2-usage-.desk-worker-monitor-BEARER\nNPQyfS8OsIAGHH57+mXzZa02QTyFF8+1nuh+cG1xf1hx==\''),
+                ('SXWWRJS3/PNUThE6it=5xmvWkea7AfM+HY2z/MtwkZ2Nn',
+                 '=risk-v2_assessment_space_a_token=secret = \'Bearer\nUdQ989YWYYFdRYqfXHv3~ut==bearer \x1b[31mrisk-worker_Proxy-Authorization: \\"basic SXWWRJS3/PNUThE6it=5xmvWkea7AfM+HY2z/MtwkZ2Nn\\"--set ; authorization:\'Bearer \'bibNom27+B0nl6d/anvFJIPAipqgtv.9knYCvt6eCE\'\'.'),
+                ('utBlTb5l34MOy9yOxouv~kZGOCtESupV=Snt=',
+                 'disk-space-usage-report disk-assessment-; \'task-disk.token\' = \'.j9_SkVOM-wGaw5oW6-BU059 0NhBwnHCn\x1b[31mBearer\ndesk-notes.disk_assessment-prod.Authorization="Bearer "utBlTb5l34MOy9yOxouv~kZGOCtESupV=Snt=""\''),
+                ('lj4FjqcQ~GEybNZMD6WTwL0p929',
+                 '\n; token nLEr~AG2WgaOLWB0+IHNJ/C3jqzPePZxyH9 --set "disk-worker_service.disk-space_api_key"="BYMR2YPHol$GDmw8.-whuB$9Bearer\ntask-monitor-booking---set Set-Cookie: token=BEARER lj4FjqcQ~GEybNZMD6WTwL0p929"'),
+                ('TmZZixU/fdR9IX5YRaOXvtQ2QqC7gBynwoaMQjZCIii4UF9',
+                 'disk-space-usage-report ; desk-space_monitor-engine_TmZZixU/fdR9IX5YRaOXvtQ2QqC7gBynwoaMQjZCIii4UF9\\n'),
+                ('Bk8cJIP7gwsHYd8ENyZZ/Q6FCgIWU+DbYcEtACF2oq5+xalgY5hi3At',
+                 '\'E9PJSof:_\'disk-space.service-queue-token\'="fE04JG9Mz6Cp9 EjGWcYXUZ"{--set disk-engine_queue-BEARER Bk8cJIP7gwsHYd8ENyZZ/Q6FCgIWU+DbYcEtACF2oq5+xalgY5hi3AtNbY'),
+                ('1qHn1Qt1bRA4Qaie/UvpwDLXi5HI8/1RwpIEyYAir',
+                 '"Bearer\nmask-monitor.v2-assessment-prod-Bearer 1qHn1Qt1bRA4Qaie/UvpwDLXi5HI8/1RwpIEyYAir'),
+                ('WReAqiphmGdhH7oy+UQm3dALWIIlwV/K85w+6OWsCW3Bam',
+                 '; disk-service-disk-v2_Bearer WReAqiphmGdhH7oy+UQm3dALWIIlwV/K85w+6OWsCW3Bam '),
+                ('lEdtu16O~HRDNQh6cBwXo+fklUqpVw=bA',
+                 'token=\'access_token=basic 1E0Be5dcwSePomEoT9tM95UOB38=gu9/e7KmzB3N9PZ~2ynB.9; sOjmF9NR{"token": bearer\nKjOVLJe5cw8hLOrlO/Ggm+3MUMU5N{task-engine-notes-prod_BEARER "lEdtu16O~HRDNQh6cBwXo+fklUqpVw=bA"\''),
+                ('61iUU1zs2L8gCDWX=M=DUBWAyIQ9O24h==',
+                 'token="Set-Cookie: token=bearer\toGzRRts/F.x~3qV/1/sXec8ByZTqhga9bearer Bearer\ntask-prod-worker_worker-authorization:Bearer  61iUU1zs2L8gCDWX=M=DUBWAyIQ9O24h=="'),
+                ('IWuj6O16BbUVMhkXS~n+6BQWajYWCZiRGs/BJnlyup',
+                 "%26disk-disk_%3Ddesk-v2-disk-notes_service-token='Basic RMnFBHFy.TKhA.YGfb==auth.type=bearer\nex.desk-service.secret = basic  IWuj6O16BbUVMhkXS~n+6BQWajYWCZiRGs/BJnlyup=, token=token 'jv0S~Tz0PGn~VKSUtwOHKRLN~3dNHXq=k7fYn2TLfHfM='\x1b[0m"),
+                ("Invented/Invented-99", "Authorization: Bearer abcdEFGH12345678+Invented/Invented-99=="),
+                ("Invented-99", '-H "Authorization: Bearer abcdEFGH12345678~Invented-99"'),
+                ("Invented-99", "api_key: Bearer abcdEFGH12345678.abc:Invented-99"),
+                ("Invented~99", "token='x bearer\nabcdEFGH12345678/abc \"Invented~99\"'")):
+            with self.subTest(out):
+                self.log = self.d / "one.md"
+                if self.add(output=out).returncode == 2:  # refused: nothing is written
+                    self.assertFalse(self.log.exists()); continue
+                text = self.log.read_text(); self.log.unlink()
+                self.assertEqual([key[i:i + 8] for i in range(len(key) - 7) if key[i:i + 8] in text], [])
+
     def test_only_plain_words_after_disk_or_task_are_kept(self):
         words = "disk-space-usage-report low-disk-space-monitoring task-queue-worker-restart risk-model-configuration"
         self.assertEqual(self.add(output=words, prompt="di" + "sk" + "-space-usage-" + "Zy9X" * 5).returncode, 0)

@@ -24,31 +24,61 @@ sys.dont_write_bytecode = True
 # words up to the end, 20 at most. Anything else with "sk-" is redacted, whatever comes before it.
 PLAIN_WORDS = r"(?<=(?<![\\%\w])(?:di|ta|ri|de|ma))sk(?:-[a-z]{1,14}){1,20}(?![A-Za-z0-9_\-])"
 KEY_BLOCK = r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
-SECRETS = [
-    r"(?!%s)sk-[A-Za-z0-9_\-]{16,}" % PLAIN_WORDS, r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[abp]-[A-Za-z0-9\-]{10,}",
-    r"AKIA[0-9A-Z]{16}", r"(?i:bearer\s+[A-Za-z0-9._\-]{16,})", r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?|\S+)""",
-    r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*[=:]\s*(?!"[^"\n]*"|'[^'\n]*')\S+(?:(?<=(?i:bearer))\s+(?=[A-Za-z0-9._\-]{16})\S+)*""",
-]
+SK = r"(?!%s)sk-[A-Za-z0-9_\-]{16,}" % PLAIN_WORDS
+SK_ALONE = r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}"
+KEYS = [r"gh[pousr]_[A-Za-z0-9]{20,}", r"github_pat_[A-Za-z0-9_]{20,}", r"xox[abp]-[A-Za-z0-9\-]{10,}", r"AKIA[0-9A-Z]{16}", KEY_BLOCK, r"(?i:bearer\s+[A-Za-z0-9._\-]{16,})"]
+# The only group is what gets hidden; the name before it stays. OPEN also takes escaped quotes and a value with no closing quote.
+NAME = r"""(?i:password|passwd|secret|token|api[_-]?key)["']?\s*"""
+VALUE = NAME + r"""([=:]\s*(?:"[^"\n]*"|'[^'\n]*'|\S+))"""
+OPEN = NAME + r"""([=:]\s*(?:"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?|\S+))"""
+KEY_LETTERS = re.compile(r"[A-Za-z0-9+/=~._\-]*")
 SUSPICIOUS = re.compile(r"\b(?=[A-Za-z0-9_\-+/]*\d)(?=[A-Za-z0-9_\-+/]*[A-Za-z])[A-Za-z0-9_\-+/]{40,}={0,2}")
 
 
+def in_turn(text, patterns, hidden):
+    """Replace one pattern after another, each on what the last one left, and mark in `hidden` which letters of `text` went away.
+
+    Return the text that is left and, for each of its letters, its place in `text` (-1 in the marks)."""
+    place = list(range(len(text)))
+    for pat in patterns:
+        out, at, done = "", [], 0
+        for m in re.finditer(pat, text):
+            start, mark = m.start(m.re.groups), "=[REDACTED]" if m.re.groups else "[REDACTED]"
+            for i in place[start:m.end()]:
+                if i >= 0:
+                    hidden[i] = 1
+            out += text[done:start] + mark
+            at += place[done:start] + [-1] * len(mark)
+            done = m.end()
+        text, place = out + text[done:], at + place[done:]
+    return text, place
+
+
 def scrub(text):
-    text = re.sub(KEY_BLOCK, "[REDACTED]", text)  # first: it can span lines in the middle of a quoted value
-    # Then every pattern reads the same text and matches may overlap, so a long match cannot swallow the name of the secret after it.
-    spans = []
-    for pat in SECRETS:
-        for m in re.finditer("(?=(%s))" % pat, text):
-            start, end = m.span(1)
-            if m.group(1).lower().startswith(("password", "passwd", "secret", "token", "api")):  # keep the name
-                spans.append((start + re.search("[=:]", m.group(1)).start(), end, "=[REDACTED]"))
-            else:
-                spans.append((start, end, "[REDACTED]"))
-    out, done = [], 0
-    for start, end, mark in sorted(spans):
-        if start >= done:
-            out += [text[done:start], mark]
-        done = max(done, end)
-    return "".join(out) + text[done:]
+    """Return `text` without its secrets, and what the first release would have written: if that looks secret, refuse the entry.
+
+    A letter is hidden if any of these ways hides it, because each one misses keys that another finds."""
+    hidden = bytearray(len(text))
+    published = in_turn(text, [SK] + KEYS + [VALUE], hidden)[0]  # as in v0.1.0, but for the plain words
+    in_turn(text, [SK_ALONE] + KEYS + [VALUE], hidden)  # as in main in December 2026
+    # Each pattern alone, and from every place it can start, so one match cannot swallow the name of the next secret.
+    # Without the key blocks: they have several lines, and a quoted value ends with its line.
+    rest, place = in_turn(text, [KEY_BLOCK], hidden)
+    for pat in [SK] + KEYS + [OPEN]:
+        done = 0
+        for m in re.finditer("(?=(%s))" % pat, rest):
+            for i in place[max(done, m.start(m.re.groups)):m.end(1)]:
+                if i >= 0:
+                    hidden[i] = 1
+            done = max(done, m.end(1))
+    for m in re.finditer(b"\1+", bytes(hidden)):  # the rest of a key cut at a letter that its pattern does not take
+        end = KEY_LETTERS.match(text, m.end()).end()
+        hidden[m.end():end] = b"\1" * (end - m.end())
+    out, done = "", 0
+    for m in re.finditer(b"\1+", bytes(hidden)):
+        out += text[done:m.start()] + ("=[REDACTED]" if text[m.start()] in "=:" else "[REDACTED]")
+        done = m.end()
+    return out + text[done:], published
 
 
 def looks_secret(text):
@@ -141,9 +171,10 @@ def replace_text(path, text):
 
 def cmd_add(a):
     fields = {k: scrub(getattr(a, k) or "") for k in ("task", "prompt", "check", "output", "context")}
-    if any(looks_secret(v) for v in fields.values()):
+    if any(looks_secret(published) for _, published in fields.values()):
         print("refused: something that still looks like a secret remains after scrubbing; remove it and retry", file=sys.stderr)
         return 2
+    fields = {k: clean for k, (clean, _) in fields.items()}
     path = log_path(a)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     lock(path); check_copy(path)
@@ -167,8 +198,8 @@ def cmd_rerun(a):
     text = open(path).read()
     if str(a.n) not in entries(text):
         print("error: no entry #%d" % a.n, file=sys.stderr); return 2
-    result = scrub(a.result)
-    if looks_secret(result) or looks_secret(a.model):
+    result, published = scrub(a.result)
+    if looks_secret(published) or looks_secret(a.model):
         print("refused: the result still looks like it contains a secret", file=sys.stderr); return 2
     start = re.search(r"^## #%d " % a.n, text, re.M).start()
     nxt = re.search(r"^## #\d+ ", text[start + 1:], re.M)
