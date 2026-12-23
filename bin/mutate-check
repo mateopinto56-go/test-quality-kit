@@ -6,7 +6,7 @@
 CONFIG.json:
   {"command": "python3 -m unittest discover -s tests",     # the test command; exit 0 = tests pass
    "cwd": ".",                                              # project folder (default: the config's folder)
-   "timeout": 120,                                          # seconds per run (a timeout counts as "killed")
+   "timeout": 120,                                          # seconds per run, above 0; null: no limit (a timeout counts as "killed")
    "mutants": [{"name": "flip-plus", "file": "src/calc.py", "find": "a + b", "replace": "a - b", "all": false}]}
 
 Each mutant is applied to a COPY of the project (your files are never touched). The baseline must pass first.
@@ -25,13 +25,18 @@ def run_command(cmd, cwd, timeout):
     p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         return p.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except BaseException as e:  # whatever went wrong, do not leave the command running
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        p.wait()
-        return 124
+        try:
+            p.wait(timeout=5)  # a Ctrl-C at the wrong moment leaves the lock of Popen taken: never wait here without a limit
+        except subprocess.TimeoutExpired:
+            pass
+        if isinstance(e, subprocess.TimeoutExpired):
+            return 124
+        raise
 
 
 def inside(work, rel):
@@ -73,6 +78,9 @@ def main(argv=None):
         print("error: no mutant named %r (available: %s)" % (a.only, names), file=sys.stderr)
         return 2
     timeout = cfg.get("timeout", 120)
+    if timeout is not None and (type(timeout) not in (int, float) or not timeout > 0):  # NaN is never > 0
+        print("error: bad config: timeout must be a number of seconds above 0, without quotes, or null for no limit (got %s)" % json.dumps(timeout), file=sys.stderr)
+        return 2
     if run_command(command, base, timeout) != 0:
         print("error: the baseline fails; fix the tests before mutating", file=sys.stderr)
         return 2

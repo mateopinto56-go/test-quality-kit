@@ -8,9 +8,11 @@ files or when it imports, directly or through other project modules, a changed f
 matches --all-on (default: conftest.py, setup.cfg, pyproject.toml, requirements*.txt, tox.ini, pytest.ini) selects ALL tests.
 With --run the selected test files are appended to COMMAND (for example: --run -- python3 -m pytest -q).
 Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
-Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning.
+Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning,
+even if they match --all-on. --since does look at the whole repository: there, a tracked file that changed and matches --all-on selects ALL
+tests wherever it is.
 Limits: dynamic imports (importlib, __import__ with variables), plugins and data files are invisible to a static graph.
-Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected prints nothing and exits 0.
+Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected exits 0 and prints nothing (with --run, "no affected tests").
 """
 import argparse, ast, fnmatch, os, subprocess, sys
 from pathlib import Path
@@ -149,11 +151,13 @@ def main(argv=None):
                 path = name
             candidate = Path(os.path.abspath(path))
             if Path(root) not in (candidate, *candidate.parents):
-                candidate = Path(os.path.realpath(candidate))
+                inside = Path(os.path.realpath(candidate.parent), candidate.name)  # do not follow the file itself: a link in --root is in --root
+                candidate = inside if Path(root) in inside.parents else Path(os.path.realpath(candidate))
             try:
                 changed.append(str(candidate.relative_to(root)))
             except ValueError:
-                print(f"warning: changed file is outside --root: {name}", file=sys.stderr)
+                note = "; it does not select all tests (with --since it would, if it is in this repository)" if any(fnmatch.fnmatch(os.path.basename(name), g) for g in a.all_on) else ""
+                print(f"warning: changed file is outside --root: {name}{note}", file=sys.stderr)
         if a.since:
             r = subprocess.run(["git", "-C", root, "diff", "--no-renames", "--no-relative", "--name-only", "-z", a.since], capture_output=True, text=True, errors="surrogateescape")
             if r.returncode != 0:

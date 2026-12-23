@@ -9,9 +9,7 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | `bin/mutate-check` | Mutation testing for any test command: applies each listed change to a **copy** of the project and requires the tests to fail. A mutant that survives means the tests do not protect that rule. |
 | `bin/affected-tests` | Chooses only the Python test files that depend on what changed (static import graph, `--since GIT_REF`), and can run them. |
 | `bin/tree-bounded-run` | Runs a command with a memory cap on its **whole process tree**, a time limit and bounded console output; the full output goes to a log. |
-| `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and output) with secret scrubbing, to retry them later with a better model or tool. |
-
-> **Known problem (22 December 2026):** in copies of `main` taken after 21:37 UTC on that day, `impossible-log` can save a key that starts with `sk-` without hiding it. It happens when a letter or a digit comes right before the key, as in `\nsk-…`, `%3Dsk-…` or colored terminal output. v0.1.0 does not have this problem: `git checkout v0.1.0`. If you logged tasks with one of those copies, read your log and replace any key you find in it.
+| `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and the last 4000 characters of its output) with secret scrubbing, to retry them later with a better model or tool. |
 
 > **Known problem (all versions since v0.1.0):** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, you lose what was in it. For example, `tree-bounded-run --log data.txt -- sort data.txt` leaves `data.txt` empty and exits with 0. To avoid it, give `--log` the name of a new file, or leave `--log` out: the log then goes to a new temporary file.
 
@@ -37,14 +35,15 @@ impossible-log add --task "Flaky upload test" --prompt "Make it deterministic" -
 impossible-log rerun 1 --model model-x --result "passes now"
 ```
 
-Without `--run`, `affected-tests` only lists the affected test files. Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap; `mutate-check`: 1 survivors, 2 setup error).
+Without `--run`, `affected-tests` only lists the affected test files. Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap, 128 plus the signal number if it is stopped with SIGTERM or SIGHUP, which also ends the command; `mutate-check`: 1 survivors, 2 setup error).
 
 ## Limits
 
 - `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow.
-- `affected-tests` is a **static** graph: dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests.
-- `tree-bounded-run` samples memory every `--poll` seconds and can miss a shorter spike; RSS counts shared pages once per process.
+- `affected-tests` is a **static** graph: dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
+- `tree-bounded-run` samples memory every `--poll` seconds and can miss a shorter spike; RSS counts shared pages once per process. Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than `--max-mem-mb` without being stopped.
 - `impossible-log` scrubs known secret shapes and refuses entries that still look like a secret, but it cannot guarantee that no sensitive text remains: review entries before sharing them.
+- A password made only of lowercase words that starts with disk, task, risk, desk or mask, such as `desk-lamp-orange-river`, stays in sight unless something on the same line, at most 200 characters before it, marks it as a password (`password`, `token`, `=`, `:`, `-p`, a user in a URL). v0.1.0 hid it. To hide it, write `password=` right before it, or remove it.
 
 ## Tests
 

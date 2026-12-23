@@ -9,9 +9,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | `bin/mutate-check` | Pruebas de mutación para cualquier comando de pruebas: aplica cada cambio listado a una **copia** del proyecto y exige que las pruebas fallen. Un mutante que sobrevive indica que las pruebas no protegen esa regla. |
 | `bin/affected-tests` | Elige solo los archivos de prueba de Python que dependen de lo que cambió (grafo estático de imports, `--since REF_GIT`) y puede ejecutarlos. |
 | `bin/tree-bounded-run` | Ejecuta un comando con tope de memoria sobre **todo su árbol de procesos**, límite de tiempo y salida acotada; la salida completa va a un registro. |
-| `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
-
-> **Problema conocido (22 de diciembre de 2026):** en las copias de `main` bajadas ese día después de las 21:37 UTC, `impossible-log` puede guardar sin tapar una clave que empieza por `sk-`. Pasa cuando justo antes de la clave hay una letra o una cifra, como en `\nsk-…`, `%3Dsk-…` o en una salida de terminal con colores. La v0.1.0 no tiene este problema: `git checkout v0.1.0`. Si registraste tareas con una de esas copias, revisa tu registro y cambia cualquier clave que encuentres.
+| `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y los últimos 4000 caracteres de su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
 
 > **Problema conocido (todas las versiones desde la v0.1.0):** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, pierdes lo que tenía. Por ejemplo, `tree-bounded-run --log datos.txt -- sort datos.txt` deja `datos.txt` vacío y sale con 0. Para evitarlo, pon en `--log` el nombre de un archivo nuevo, o no uses `--log`: el registro va entonces a un archivo temporal nuevo.
 
@@ -37,14 +35,15 @@ impossible-log add --task "Flaky upload test" --prompt "Make it deterministic" -
 impossible-log rerun 1 --model model-x --result "passes now"
 ```
 
-Sin `--run`, `affected-tests` solo lista los archivos de prueba afectados. Los códigos de salida están en el `--help` de cada herramienta (`tree-bounded-run`: 124 límite de tiempo, 125 tope de memoria; `mutate-check`: 1 sobrevivientes, 2 error de configuración).
+Sin `--run`, `affected-tests` solo lista los archivos de prueba afectados. Los códigos de salida están en el `--help` de cada herramienta (`tree-bounded-run`: 124 límite de tiempo, 125 tope de memoria, 128 más el número de la señal si lo paras con SIGTERM o SIGHUP, que también termina el comando; `mutate-check`: 1 sobrevivientes, 2 error de configuración).
 
 ## Límites
 
 - `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos.
-- `affected-tests` usa un grafo **estático**: los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI. Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas.
-- `tree-bounded-run` mide la memoria cada `--poll` segundos y puede perder un pico más corto; la memoria residente cuenta las páginas compartidas una vez por proceso.
+- `affected-tests` usa un grafo **estático**: los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI. Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas: en cualquier parte del repositorio con `--since`, pero solo dentro de `--root` si nombras los archivos.
+- `tree-bounded-run` mide la memoria cada `--poll` segundos y puede perder un pico más corto; la memoria residente cuenta las páginas compartidas una vez por proceso. No cuenta la memoria que el sistema ha comprimido (macOS lo hace con los procesos quietos) o pasado a swap, así que una orden puede usar más de `--max-mem-mb` sin que la corte.
 - `impossible-log` limpia formas conocidas de secretos y rechaza las entradas que aún parecen uno, pero no puede garantizar que no quede texto sensible: revisa las entradas antes de compartirlas.
+- Una contraseña hecha solo de palabras en minúscula que empieza por disk, task, risk, desk o mask, como `desk-lamp-orange-river`, queda a la vista salvo que algo en la misma línea, como mucho 200 caracteres antes, la señale como contraseña (`password`, `token`, `=`, `:`, `-p`, un usuario en una URL). La v0.1.0 la tapaba. Para taparla, escribe `password=` justo delante, o quítala.
 
 ## Pruebas
 

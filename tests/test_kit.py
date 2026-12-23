@@ -1,5 +1,6 @@
 import sys; sys.dont_write_bytecode = True
-import json, os, subprocess, tempfile, textwrap, unittest
+import importlib.machinery, importlib.util, json, os, signal, subprocess, tempfile, textwrap, time, unittest
+from unittest import mock
 from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
@@ -14,6 +15,23 @@ def write(root, files):
         p = Path(root) / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(textwrap.dedent(content))
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(BIN / name))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def running(text):
+    """True if a command line that contains text is still there after 2 seconds; the sleeps in the tests last much longer."""
+    end = time.monotonic() + 2
+    while text in subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, check=True).stdout:
+        if time.monotonic() > end:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 class MutateCheck(unittest.TestCase):
@@ -140,6 +158,34 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_bad_timeout_is_a_config_error_and_nothing_runs(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "touch ran"
+        for bad in ("60", float("nan"), 0, -1, True):
+            with self.subTest(timeout=bad):
+                cfg["timeout"] = bad
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("timeout must be a number", r.stderr)
+                self.assertNotIn("Traceback", r.stderr); self.assertFalse((d / "ran").exists())
+
+    def test_timeout_can_be_null_infinite_or_huge(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "grep -q 'a + b' src/calc.py"; del cfg["mutants"][1]
+        for value in (None, float("inf"), 10 ** 9):
+            with self.subTest(timeout=value):
+                cfg["timeout"] = value
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("1 killed", r.stdout)
+
+    def test_command_is_ended_when_the_wait_fails(self):
+        m = load("mutate-check")
+        with mock.patch.object(m.subprocess.Popen, "wait", side_effect=[RuntimeError("wait failed"), 0]):
+            with self.assertRaises(RuntimeError):
+                m.run_command("exec sleep 30.3146", ".", 5)
+        self.assertFalse(running("sleep 30.3146"))
+
     def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
         d = Path(tempfile.mkdtemp())
         cfg = {"command": "true", "cwd": "does-not-exist", "timeout": 60, "mutants": []}
@@ -165,6 +211,24 @@ class AffectedTests(unittest.TestCase):
     def test_direct_and_transitive_dependents(self):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_a_link_inside_a_linked_root_is_inside(self):
+        write(self.d, {"p/test_b.py": "", "shared/requirements.txt": "x\n"})
+        (self.d / "p/requirements.txt").symlink_to("../shared/requirements.txt"); (self.d / "alias").symlink_to("p")
+        for path in (self.d / "alias/requirements.txt", "alias/requirements.txt", self.d / "p/requirements.txt"):
+            with self.subTest(path=path):
+                r = tool("affected-tests", "--root", "alias", path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_b.py"], ""))
+        self.assertEqual(tool("affected-tests", "--root", "alias", self.d / "alias/requirements.txt", "--run", "--", "sh", "-c", "exit 1", cwd=self.d).returncode, 1)
+
+    def test_the_warning_for_settings_outside_the_root_says_what_is_not_selected(self):
+        write(self.d, {"p/test_b.py": "", "notes.txt": ""})
+        for name, told in (("requirements.txt", True), ("notes.txt", False)):
+            r = tool("affected-tests", "--root", "p", name, cwd=self.d)
+            self.assertEqual((r.returncode, r.stdout), (0, ""))
+            self.assertIn("warning: changed file is outside --root: " + name, r.stderr)
+            self.assertEqual("does not select all tests" in r.stderr, told, r.stderr)
 
     def test_changed_paths_are_normalized_to_the_project_root(self):
         expected = ["tests/test_core.py", "tests/test_util.py"]
@@ -308,6 +372,101 @@ class TreeBoundedRun(unittest.TestCase):
         ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
         self.assertNotIn("sleep 3141", ps)
 
+    def test_poll_longer_than_the_time_limit_does_not_delay_it(self):
+        r = self.run_tbr("--timeout", "1", "--poll", "6", "--", "sleep", "4.3143")
+        self.assertEqual(r.returncode, 124, r.stdout)
+
+    def test_memory_is_checked_before_the_time_limit_even_with_a_long_poll(self):
+        # it keeps using the memory: macOS compresses the pages of an idle process and its RSS drops
+        code = ("import time; time.sleep(2); b = bytearray(200 * 1024 * 1024); end = time.time() + 10\n"
+                "while time.time() < end: b[::4096] = b'x' * len(b[::4096]); time.sleep(0.05)")
+        r = self.run_tbr("--max-mem-mb", "80", "--timeout", "6", "--poll", "15", "--", sys.executable, "-c", code)
+        self.assertEqual(r.returncode, 125, r.stdout)
+
+    def test_long_poll_does_not_delay_the_end_of_the_command(self):
+        start = time.monotonic()
+        self.assertEqual(self.run_tbr("--poll", "15", "--", "sleep", "0.5").returncode, 0)
+        self.assertLess(time.monotonic() - start, 12)
+
+    def test_values_that_would_turn_a_limit_off_are_usage_errors(self):
+        marker = Path(tempfile.mkdtemp()) / "ran"
+        for bad in ("--timeout=nan", "--timeout=-1", "--max-mem-mb=nan", "--max-mem-mb=-1", "--poll=nan", "--poll=-1", "--poll=inf"):
+            with self.subTest(bad):
+                r = self.run_tbr(bad, "--", "sh", "-c", "touch \"$1\"; exec sleep 1.3147", "sh", marker)
+                self.assertEqual(r.returncode, 2, r.stderr); self.assertNotIn("Traceback", r.stderr)
+                self.assertFalse(marker.exists())
+
+    def test_inf_means_no_limit(self):
+        r = self.run_tbr("--timeout", "inf", "--max-mem-mb", "inf", "--poll", "1e12", "--", "sleep", "0.3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_command_is_ended_when_it_can_no_longer_be_watched(self):
+        r = tool("tree-bounded-run", "--", "/bin/sleep", "30.3145", env={"PATH": tempfile.mkdtemp()})  # no ps there
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(running("sleep 30.3145"))
+
+    def test_command_is_ended_when_ps_fails(self):
+        d = Path(tempfile.mkdtemp()); (d / "ps").write_text("#!/bin/sh\nexit 1\n"); (d / "ps").chmod(0o755)
+        r = tool("tree-bounded-run", "--max-mem-mb", "1", "--", "/bin/sleep", "4.6171", env={"PATH": "%s:%s" % (d, os.environ["PATH"])})
+        self.assertNotEqual(r.returncode, 0, r.stdout)  # it used to go on without a memory cap
+        self.assertFalse(running("sleep 4.6171"))
+
+    def signalled(self, sig, seconds, *prefix):
+        """Send sig to tree-bounded-run while a command with a child of its own runs; returns its exit code."""
+        ready = Path(tempfile.mkdtemp()) / "ready"
+        p = subprocess.Popen([*prefix, sys.executable, str(BIN / "tree-bounded-run"), "--", "sh", "-c", "sleep %s & touch '%s'; wait" % (seconds, ready)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while not ready.exists():
+            self.assertIsNone(p.poll()); time.sleep(0.05)
+        time.sleep(0.5)
+        p.send_signal(sig)
+        return p.wait(60)
+
+    def test_a_signal_that_stops_it_ends_the_command(self):
+        for sig, seconds in ((signal.SIGTERM, "31.4171"), (signal.SIGHUP, "31.4172")):
+            with self.subTest(sig.name):
+                self.assertEqual(self.signalled(sig, seconds), 128 + sig)
+                self.assertFalse(running("sleep " + seconds))
+
+    def test_a_signal_that_comes_while_popen_holds_its_lock_does_not_hang(self):
+        p = subprocess.run([sys.executable, str(BIN.parent / "tests" / "signal_at_lock.py"), str(BIN / "tree-bounded-run"), "--", "sleep", "31.4175"], timeout=20)
+        self.assertEqual(p.returncode, 143); self.assertFalse(running("sleep 31.4175"))
+
+    def test_a_signal_still_ends_it_when_nobody_reads_its_output(self):
+        d = Path(tempfile.mkdtemp())  # the command is over and the last write waits for a full pipe
+        p = subprocess.Popen([sys.executable, str(BIN / "tree-bounded-run"), "--tail", "1000000", "--log", str(d / "log"), "--", "sh", "-c", "head -c 900000 /dev/zero; touch '%s'" % (d / "done")], stdout=subprocess.PIPE)
+        while not (d / "done").exists():
+            self.assertIsNone(p.poll()); time.sleep(0.05)
+        time.sleep(1); p.send_signal(signal.SIGTERM)
+        try: self.assertEqual(p.wait(10), -signal.SIGTERM)
+        finally: p.kill(); p.stdout.close(); p.wait()
+
+    def test_a_signal_to_the_whole_group_does_not_look_like_a_ps_failure(self):
+        for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, -signal.SIGINT)):  # Ctrl-C reaches every process of the terminal, ps too
+            with self.subTest(sig.name):
+                d = Path(tempfile.mkdtemp()); (d / "ps").write_text("#!/bin/sh\ntouch '%s'\nsleep 1\nexec /bin/ps \"$@\"\n" % (d / "in-ps")); (d / "ps").chmod(0o755)
+                p = subprocess.Popen([sys.executable, str(BIN / "tree-bounded-run"), "--", "sleep", "31.4176"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                                     env={**os.environ, "PATH": "%s:%s" % (d, os.environ["PATH"])}, start_new_session=True)
+                while not (d / "in-ps").exists():
+                    self.assertIsNone(p.poll()); time.sleep(0.05)
+                os.killpg(p.pid, sig)
+                err = p.communicate(timeout=60)[1]
+                self.assertEqual(p.returncode, code, err); self.assertNotIn("CalledProcessError", err)
+                self.assertFalse(running("sleep 31.4176"))
+
+    def test_mutate_check_ends_when_popen_keeps_its_lock(self):
+        m = load("mutate-check")
+        p = mock.Mock(pid=2 ** 22 + 1); p.wait.side_effect = [KeyboardInterrupt, subprocess.TimeoutExpired("x", 5)]
+        with mock.patch.object(m.subprocess, "Popen", return_value=p), mock.patch.object(m.os, "killpg", side_effect=ProcessLookupError):
+            with self.assertRaises(KeyboardInterrupt):
+                m.run_command("true", ".", 9)
+        self.assertIsNotNone(p.wait.call_args[1].get("timeout"))
+
+    def test_nohup_keeps_the_command_when_the_terminal_closes(self):
+        self.assertEqual(self.signalled(signal.SIGHUP, "3.4173", "nohup"), 0)
+        self.assertEqual(self.signalled(signal.SIGTERM, "31.4174", "nohup"), 143)  # only the hangup is ignored
+        self.assertFalse(running("sleep 31.4174"))
+
     def test_memory_cap_kills_a_grandchild(self):
         code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
         r = self.run_tbr("--max-mem-mb", "80", "--timeout", "60", "--poll", "0.1", "--", "sh", "-c", "%s -c \"%s\"" % (sys.executable, code))
@@ -408,6 +567,75 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
         self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
 
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a user that file permissions stop")
+    def test_rerun_refuses_a_read_only_log(self):
+        self.add(); self.log.chmod(0o444)
+        before = self.log.read_text()
+        r = tool("impossible-log", "rerun", "1", "--model", "m", "--result", "ok", "--file", self.log)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.log.read_text(), before)
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    @unittest.skipIf(os.name == "nt", "needs a file size limit")
+    def test_rerun_reaches_every_name_of_a_hard_linked_log(self):
+        import resource
+        for i in range(4):
+            self.add(task="Task %d" % i, output="failed\n" * 500)
+        other = self.d / "other.md"; os.link(self.log, other)
+        args = [sys.executable, str(BIN / "impossible-log"), "rerun", "1", "--model", "m", "--result", "now passes", "--file", str(self.log)]
+        self.assertEqual(subprocess.run(args, stdout=subprocess.DEVNULL).returncode, 0)
+        self.assertIn("now passes", other.read_text())
+        before = other.read_text(); size = len(before.encode())
+        r = subprocess.run(args, capture_output=True, text=True, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (size, size)))
+        self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
+        self.assertEqual(self.log.read_text(), before); self.assertEqual(other.read_text(), before)
+
+    def rerun(self, **kw):
+        return subprocess.run([sys.executable, str(BIN / "impossible-log"), "rerun", "1", "--model", "m", "--result", "now passes", "--file", str(self.log)], capture_output=True, text=True, timeout=60, **kw)
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX groups and permissions")
+    def test_rerun_writes_in_the_same_file_and_keeps_its_group_and_mode(self):
+        self.add(); before = self.log.stat()
+        others = [before.st_gid + 1] if os.geteuid() == 0 else [g for g in os.getgroups() if g != before.st_gid]
+        if others:
+            os.chown(self.log, -1, others[0])
+        self.log.chmod(0o660)
+        self.assertEqual(self.rerun().returncode, 0)
+        after = self.log.stat()
+        self.assertEqual((after.st_ino, after.st_gid, after.st_mode & 0o777), (before.st_ino, (others or [before.st_gid])[0], 0o660))
+        self.assertIn("now passes", self.log.read_text())
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    @unittest.skipIf(os.name == "nt", "needs a file size limit")
+    def test_a_rerun_cut_short_leaves_a_whole_copy_and_the_next_use_says_where(self):
+        for i in range(4):
+            self.add(task="Task %d" % i, output="failed\n" * 500)
+        self.log.chmod(0o644)
+        cut = textwrap.dedent("""
+            import builtins, importlib.machinery, importlib.util, os, sys
+            loader = importlib.machinery.SourceFileLoader("tool", sys.argv[1])
+            m = importlib.util.module_from_spec(importlib.util.spec_from_loader("tool", loader)); loader.exec_module(m)
+            log = os.path.realpath(sys.argv[2])
+            def cut_open(path, mode="r", *a, **k):
+                fh = builtins.open(path, mode, *a, **k)
+                if path == log and mode in ("r+", "w"):
+                    fh.write("half of the "); fh.flush(); os._exit(9)
+                return fh
+            m.open = cut_open
+            sys.exit(m.main(["rerun", "1", "--model", "m", "--result", "now passes", "--file", sys.argv[2]]))""")
+        r = subprocess.run([sys.executable, "-c", cut, str(BIN / "impossible-log"), str(self.log)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 9, "the write was not cut: " + r.stderr)
+        damaged = self.log.read_text(); self.assertTrue(damaged.startswith("half of the "))
+        copies = list(self.d.resolve().glob(".impossible-log-*")); self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].stat().st_mode & 0o777, 0o600)
+        whole = copies[0].read_text(); self.assertIn("now passes", whole); self.assertEqual(whole.count("\n## #"), 4)
+        for r in (self.add(), self.rerun(), tool("impossible-log", "list", "--file", self.log)):
+            self.assertEqual(r.returncode, 2, r.stdout); self.assertIn(str(copies[0]), r.stderr); self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual((self.log.read_text(), copies[0].read_text()), (damaged, whole))
+        subprocess.run(["cp", str(copies[0]), str(self.log)], check=True)  # what the message says
+        self.assertEqual(self.add(task="After").returncode, 0)
+        self.assertIn("## #5 After", self.log.read_text()); self.assertFalse(copies[0].exists())
+
     def test_a_log_that_cannot_be_used_is_a_clean_error(self):
         folder = self.d / "folder.md"; folder.mkdir()
         latin = self.d / "latin.md"; latin.write_bytes(b"## #1 caf\xe9\n- Reruns: none\n")
@@ -497,6 +725,113 @@ class ImpossibleLog(unittest.TestCase):
     def test_words_containing_sk_dash_are_not_redacted(self):
         self.assertEqual(self.add(prompt="fix the disk-space-monitoring-service").returncode, 0)
         self.assertIn("fix the disk-space-monitoring-service", self.log.read_text())
+
+    def test_a_key_glued_to_other_text_is_redacted(self):
+        # A literal \\n or \\t, a terminal colour, a URL escape or any letter or digit can come right before a key.
+        start = "sk" + "-"
+        keys = [start + "Zy9X" * 5, start + "a1b2" * 8, start + "proj-" + "Zy9X" * 5, start + "abcdefghijklmnopqrst", start + "abcd_efgh_ijkl_mnop"]
+        before = ["err\\n", "line\\t", "\x1b[31m", "k%3D", "auth%3A", "Key", "7", "di", "\\nta", "%de", "\\ta"]
+        out = "\n".join(b + k for b in before for k in keys)
+        self.assertEqual(self.add(output=out).returncode, 0)
+        self.assertEqual(tool("impossible-log", "rerun", "1", "--model", "m", "--result", before[0] + keys[0], "--file", self.log).returncode, 0)
+        text = self.log.read_text()
+        self.assertEqual([k for k in keys if k in text], [])
+        self.assertEqual(text.count("[REDACTED]"), len(before) * len(keys) + 1)
+
+    def test_what_one_pattern_hides_does_not_hide_the_next_secret_from_the_others(self):
+        value, other = "Invented" + "-99", "Invented" + "Invented" + "9999"
+        for out in ("helm --set risk-engine-prod-api_key=" + value,
+                    "disk-monitor-service_password=" + value,
+                    '{"desk-booking-app2-secret": "' + value + '"}',
+                    "auth.type=bearer\ndisk-space-monitor-service.password=" + value,
+                    "Bearer abcdEFGH12345678.risk-assessment-notes.Bearer " + other,
+                    "X-Auth-Token: Bearer aGVsbG8gd29ybGQx+" + value + "==",
+                    "token=bearer abcdEFGH12345678~" + value,
+                    "api_key: Bearer abcdEFGH12345678.abc:" + value,
+                    "token='not closed password='" + value + "'",
+                    "token='not closed " + value,
+                    'password="-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY----- ' + value + '"'):
+            with self.subTest(out):
+                self.log = self.d / "one.md"
+                self.assertEqual(self.add(output=out).returncode, 0)
+                text = self.log.read_text(); self.log.unlink()
+                self.assertNotIn(value, text); self.assertNotIn(other, text); self.assertIn("[REDACTED]", text)
+
+    def test_no_part_of_a_key_that_v0_1_0_or_main_kept_out_is_written(self):
+        # Invented keys in random text. The first 12 came out of a comparison with both versions.
+        for key, out in (
+                ('9rE4wi1MM5SdvSTr/PcnQfbEJ7jRg+9TOVwV5jNtqS5',
+                 ', RiN.task-a-notes-`Basic "1okeQfevMP7GSkPL.C3XNpza+vI6x=="`\xe9}risk-assessment-Bearer 9rE4wi1MM5SdvSTr/PcnQfbEJ7jRg+9TOVwV5jNtqS5\x1b[0m'),
+                ('NPQyfS8OsIAGHH57+mXzZa02QTyFF8+1nuh+cG1xf1hx==',
+                 ' D4\x1b[31m"token": Token d1PUfA5h.vJChZe.pa9IAXQkmask-a_v2-usage-.desk-worker-monitor-BEARER\nNPQyfS8OsIAGHH57+mXzZa02QTyFF8+1nuh+cG1xf1hx==\''),
+                ('SXWWRJS3/PNUThE6it=5xmvWkea7AfM+HY2z/MtwkZ2Nn',
+                 '=risk-v2_assessment_space_a_token=secret = \'Bearer\nUdQ989YWYYFdRYqfXHv3~ut==bearer \x1b[31mrisk-worker_Proxy-Authorization: \\"basic SXWWRJS3/PNUThE6it=5xmvWkea7AfM+HY2z/MtwkZ2Nn\\"--set ; authorization:\'Bearer \'bibNom27+B0nl6d/anvFJIPAipqgtv.9knYCvt6eCE\'\'.'),
+                ('utBlTb5l34MOy9yOxouv~kZGOCtESupV=Snt=',
+                 'disk-space-usage-report disk-assessment-; \'task-disk.token\' = \'.j9_SkVOM-wGaw5oW6-BU059 0NhBwnHCn\x1b[31mBearer\ndesk-notes.disk_assessment-prod.Authorization="Bearer "utBlTb5l34MOy9yOxouv~kZGOCtESupV=Snt=""\''),
+                ('lj4FjqcQ~GEybNZMD6WTwL0p929',
+                 '\n; token nLEr~AG2WgaOLWB0+IHNJ/C3jqzPePZxyH9 --set "disk-worker_service.disk-space_api_key"="BYMR2YPHol$GDmw8.-whuB$9Bearer\ntask-monitor-booking---set Set-Cookie: token=BEARER lj4FjqcQ~GEybNZMD6WTwL0p929"'),
+                ('TmZZixU/fdR9IX5YRaOXvtQ2QqC7gBynwoaMQjZCIii4UF9',
+                 'disk-space-usage-report ; desk-space_monitor-engine_TmZZixU/fdR9IX5YRaOXvtQ2QqC7gBynwoaMQjZCIii4UF9\\n'),
+                ('Bk8cJIP7gwsHYd8ENyZZ/Q6FCgIWU+DbYcEtACF2oq5+xalgY5hi3At',
+                 '\'E9PJSof:_\'disk-space.service-queue-token\'="fE04JG9Mz6Cp9 EjGWcYXUZ"{--set disk-engine_queue-BEARER Bk8cJIP7gwsHYd8ENyZZ/Q6FCgIWU+DbYcEtACF2oq5+xalgY5hi3AtNbY'),
+                ('1qHn1Qt1bRA4Qaie/UvpwDLXi5HI8/1RwpIEyYAir',
+                 '"Bearer\nmask-monitor.v2-assessment-prod-Bearer 1qHn1Qt1bRA4Qaie/UvpwDLXi5HI8/1RwpIEyYAir'),
+                ('WReAqiphmGdhH7oy+UQm3dALWIIlwV/K85w+6OWsCW3Bam',
+                 '; disk-service-disk-v2_Bearer WReAqiphmGdhH7oy+UQm3dALWIIlwV/K85w+6OWsCW3Bam '),
+                ('lEdtu16O~HRDNQh6cBwXo+fklUqpVw=bA',
+                 'token=\'access_token=basic 1E0Be5dcwSePomEoT9tM95UOB38=gu9/e7KmzB3N9PZ~2ynB.9; sOjmF9NR{"token": bearer\nKjOVLJe5cw8hLOrlO/Ggm+3MUMU5N{task-engine-notes-prod_BEARER "lEdtu16O~HRDNQh6cBwXo+fklUqpVw=bA"\''),
+                ('61iUU1zs2L8gCDWX=M=DUBWAyIQ9O24h==',
+                 'token="Set-Cookie: token=bearer\toGzRRts/F.x~3qV/1/sXec8ByZTqhga9bearer Bearer\ntask-prod-worker_worker-authorization:Bearer  61iUU1zs2L8gCDWX=M=DUBWAyIQ9O24h=="'),
+                ('IWuj6O16BbUVMhkXS~n+6BQWajYWCZiRGs/BJnlyup',
+                 "%26disk-disk_%3Ddesk-v2-disk-notes_service-token='Basic RMnFBHFy.TKhA.YGfb==auth.type=bearer\nex.desk-service.secret = basic  IWuj6O16BbUVMhkXS~n+6BQWajYWCZiRGs/BJnlyup=, token=token 'jv0S~Tz0PGn~VKSUtwOHKRLN~3dNHXq=k7fYn2TLfHfM='\x1b[0m"),
+                ("Invented/Invented-99", "Authorization: Bearer abcdEFGH12345678+Invented/Invented-99=="),
+                ("Invented-99", '-H "Authorization: Bearer abcdEFGH12345678~Invented-99"'),
+                ("Invented-99", "api_key: Bearer abcdEFGH12345678.abc:Invented-99"),
+                ("xoxb-abcdefghijk", "see desk-xoxb-abcdefghijk"),
+                ("Invented~99", "token='x bearer\nabcdEFGH12345678/abc \"Invented~99\"'")):
+            with self.subTest(out):
+                self.log = self.d / "one.md"
+                if self.add(output=out).returncode == 2:  # refused: nothing is written
+                    self.assertFalse(self.log.exists()); continue
+                text = self.log.read_text(); self.log.unlink()
+                self.assertEqual([key[i:i + 8] for i in range(len(key) - 7) if key[i:i + 8] in text], [])
+
+    def test_what_v0_1_0_or_main_refused_is_still_refused(self):
+        start = "sk" + "-"
+        for out in ("Zy9X" * 5 + start + "Zy9X" * 5,  # main refused these two: it did not see a key in the middle of a word
+                    "err\\n" + start + "Zy9X" * 10,
+                    "task-notes-worker-queue-Bearer " + "Zy9X" * 11):  # v0.1.0 refused this one
+            with self.subTest(out):
+                self.assertEqual(self.add(output=out).returncode, 2); self.assertFalse(self.log.exists())
+
+    def test_a_password_made_of_plain_words_is_hidden(self):
+        words = "desk-lamp-orange-river"
+        for out in ("--password " + words, "mysql://root:%s@db.example/app" % words, "'password' => '%s'" % words, r'{\"password\": \"%s\"}' % words,
+                    "DB_PASS=" + words, "AWS_SECRET_ACCESS_KEY=" + words, "mysql -u root -p " + words, "sshpass -p" + words, "curl --user root:" + words,
+                    "--api-key " + words, "Authorization: Basic " + words, "Cookie: id=" + words, "DB_PW='%s'" % words,
+                    "PRIVATE_KEY=" + words, "ACCESS_KEY=" + words, "SIGNING_KEY=" + words, "encryption_key: " + words, "https://h/?key=" + words,
+                    "credentials: " + words, "DB_CRED=" + words, "auth=" + words, "X-Auth: " + words, '{"auth":{"key":"%s"}}' % words, 'psk="%s"' % words,
+                    "PIN=" + words, "DB_PW_PROD=" + words, "admin:" + words, "root:%s@db.example:5432" % words, "curl -uroot:%s h" % words,
+                    "redis-cli -a " + words, "IDENTIFIED BY '%s'" % words):
+            with self.subTest(out):
+                self.log = self.d / "one.md"
+                self.assertEqual(self.add(output=out).returncode, 0)
+                text = self.log.read_text(); self.log.unlink()
+                self.assertNotIn("lamp", text); self.assertIn("[REDACTED]", text)
+
+    def test_a_long_line_that_repeats_a_name_does_not_take_long(self):
+        for piece in ("disk-", "token=","password=", "xoxb" + "-", "&token=abc123&id=7", 'token="\\"', "token=bearer "):
+            with self.subTest(piece):
+                self.log = self.d / "one.md"
+                start = time.monotonic()
+                self.assertIn(self.add(output=(piece * 120000)[:120000]).returncode, (0, 2))
+                self.assertLess(time.monotonic() - start, 4)
+
+    def test_only_plain_words_after_disk_or_task_are_kept(self):
+        words = "disk-space-usage-report low-disk-space-monitoring task-queue-worker-restart risk-model-configuration"
+        self.assertEqual(self.add(output=words, prompt="di" + "sk" + "-space-usage-" + "Zy9X" * 5).returncode, 0)
+        text = self.log.read_text()
+        self.assertIn(words, text); self.assertNotIn("Zy9X", text)
 
     def test_rerun_result_with_backslashes_is_stored_literally(self):
         self.add()
