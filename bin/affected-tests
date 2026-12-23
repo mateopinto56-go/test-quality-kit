@@ -151,7 +151,8 @@ def main(argv=None):
                 path = name
             candidate = Path(os.path.abspath(path))
             if Path(root) not in (candidate, *candidate.parents):
-                candidate = Path(os.path.realpath(candidate))
+                inside = Path(os.path.realpath(candidate.parent), candidate.name)  # do not follow the file itself: a link in --root is in --root
+                candidate = inside if Path(root) in inside.parents else Path(os.path.realpath(candidate))
             try:
                 changed.append(str(candidate.relative_to(root)))
             except ValueError:

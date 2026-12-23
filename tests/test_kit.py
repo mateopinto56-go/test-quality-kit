@@ -212,6 +212,16 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
 
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_a_link_inside_a_linked_root_is_inside(self):
+        write(self.d, {"p/test_b.py": "", "shared/requirements.txt": "x\n"})
+        (self.d / "p/requirements.txt").symlink_to("../shared/requirements.txt"); (self.d / "alias").symlink_to("p")
+        for path in (self.d / "alias/requirements.txt", "alias/requirements.txt", self.d / "p/requirements.txt"):
+            with self.subTest(path=path):
+                r = tool("affected-tests", "--root", "alias", path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_b.py"], ""))
+        self.assertEqual(tool("affected-tests", "--root", "alias", self.d / "alias/requirements.txt", "--run", "--", "sh", "-c", "exit 1", cwd=self.d).returncode, 1)
+
     def test_the_warning_for_settings_outside_the_root_says_what_is_not_selected(self):
         write(self.d, {"p/test_b.py": "", "notes.txt": ""})
         for name, told in (("requirements.txt", True), ("notes.txt", False)):
