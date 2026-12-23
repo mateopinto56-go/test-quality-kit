@@ -8,7 +8,7 @@
 
 - A key that starts with `sk-`, when a letter or a digit comes right before it, as in `\nsk-…`, `%3Dsk-…` or colored terminal output. Only in `main`, since 22 December 2026 at 21:37 UTC (commit 69c7598).
 - A password or a second `Bearer` key, when it comes after `bearer` and words such as `disk-space-monitor-service.password=…`. Only in `main`, since the same commit.
-- The value after a long name that contains `sk-`, such as `risk-engine-prod-api_key=…` or `disk-monitor-service_password=…`. In v0.1.0 and in `main`.
+- The value after a long name that contains `sk-`, such as `risk-engine-prod-api_key=…` or `disk-monitor-service_password=…`. In v0.1.0, and in `main` until the same commit.
 - The rest of a `Bearer` key from the first character such as `+`, `/`, `=` or `~`, as in `Authorization: Bearer …+…`. In v0.1.0 and in `main`.
 
 If you used `impossible-log` in v0.1.0 or in a copy of `main`, read your whole log, and do not search only for `sk-`.
@@ -17,6 +17,7 @@ If you shared or committed the log, deleting the text is not enough.
 
 Also fixed:
 
+- `impossible-log` still refuses every entry that v0.1.0 or `main` refused. One case that v0.1.0 stored is now refused, as in `main`: a long key that starts with `sk-` right after a letter or a digit.
 - `impossible-log rerun` keeps the group and the permissions of the log. While it writes, it keeps a whole copy next to the log. If it is cut short, the next use of `impossible-log` says where the copy is and stops. If it is cut short while it saves that copy, the log is intact, but a hidden file whose name starts with `.impossible-log-` can stay next to it. Delete it.
 - `affected-tests` no longer says that a link inside `--root` is outside when `--root` is itself a link.
 

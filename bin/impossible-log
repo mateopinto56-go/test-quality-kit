@@ -56,12 +56,12 @@ def in_turn(text, patterns, hidden):
 
 
 def scrub(text):
-    """Return `text` without its secrets, and what the first release would have written: if either looks secret, refuse the entry.
+    """Return `text` without its secrets, and what v0.1.0 and main would have written: if any of the three looks secret, refuse the entry.
 
     A letter is hidden if any of these ways hides it, because each one misses keys that another finds."""
     hidden = bytearray(len(text))
     published = in_turn(text, [SK] + KEYS + [VALUE], hidden)[0]  # as in v0.1.0
-    in_turn(text, [SK_ALONE] + KEYS + [VALUE], hidden)  # as in main in December 2026
+    in_main = in_turn(text, [SK_ALONE] + KEYS + [VALUE], hidden)[0]  # as in main in December 2026
     # Each pattern alone, and from every place it can start, so one match cannot swallow the name of the next secret.
     # Without the key blocks: they have several lines, and a quoted value ends with its line.
     rest, place = in_turn(text, [KEY_BLOCK], hidden)
@@ -72,7 +72,7 @@ def scrub(text):
                 hidden[i] = 1
             done = max(done, m.end(1))
     for m in PLAIN_WORDS.finditer(text):
-        if hidden[m.start()] == 2:  # still 2: no other pattern took these words
+        if set(hidden[m.start():m.end()]) == {2}:  # no other pattern took any of these words
             hidden[m.start():m.end()] = bytes(m.end() - m.start())
     hidden = bytearray(map(bool, hidden))
     for m in re.finditer(b"\1+", bytes(hidden)):  # the rest of a key cut at a letter that its pattern does not take
@@ -82,7 +82,7 @@ def scrub(text):
     for m in re.finditer(b"\1+", bytes(hidden)):
         out += text[done:m.start()] + ("=[REDACTED]" if text[m.start()] in "=:" else "[REDACTED]")
         done = m.end()
-    return out + text[done:], published
+    return out + text[done:], published, in_main
 
 
 def looks_secret(text):
@@ -175,10 +175,10 @@ def replace_text(path, text):
 
 def cmd_add(a):
     fields = {k: scrub(getattr(a, k) or "") for k in ("task", "prompt", "check", "output", "context")}
-    if any(looks_secret(v) for both in fields.values() for v in both):
+    if any(looks_secret(v) for texts in fields.values() for v in texts):
         print("refused: something that still looks like a secret remains after scrubbing; remove it and retry", file=sys.stderr)
         return 2
-    fields = {k: clean for k, (clean, _) in fields.items()}
+    fields = {k: texts[0] for k, texts in fields.items()}
     path = log_path(a)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     lock(path); check_copy(path)
@@ -202,8 +202,9 @@ def cmd_rerun(a):
     text = open(path).read()
     if str(a.n) not in entries(text):
         print("error: no entry #%d" % a.n, file=sys.stderr); return 2
-    result, published = scrub(a.result)
-    if any(map(looks_secret, (result, published, a.model))):
+    texts = scrub(a.result)
+    result = texts[0]
+    if any(map(looks_secret, (*texts, a.model))):
         print("refused: the result still looks like it contains a secret", file=sys.stderr); return 2
     start = re.search(r"^## #%d " % a.n, text, re.M).start()
     nxt = re.search(r"^## #\d+ ", text[start + 1:], re.M)

@@ -753,6 +753,7 @@ class ImpossibleLog(unittest.TestCase):
                 ("Invented/Invented-99", "Authorization: Bearer abcdEFGH12345678+Invented/Invented-99=="),
                 ("Invented-99", '-H "Authorization: Bearer abcdEFGH12345678~Invented-99"'),
                 ("Invented-99", "api_key: Bearer abcdEFGH12345678.abc:Invented-99"),
+                ("xoxb-abcdefghijk", "see desk-xoxb-abcdefghijk"),
                 ("Invented~99", "token='x bearer\nabcdEFGH12345678/abc \"Invented~99\"'")):
             with self.subTest(out):
                 self.log = self.d / "one.md"
@@ -760,6 +761,14 @@ class ImpossibleLog(unittest.TestCase):
                     self.assertFalse(self.log.exists()); continue
                 text = self.log.read_text(); self.log.unlink()
                 self.assertEqual([key[i:i + 8] for i in range(len(key) - 7) if key[i:i + 8] in text], [])
+
+    def test_what_v0_1_0_or_main_refused_is_still_refused(self):
+        start = "sk" + "-"
+        for out in ("Zy9X" * 5 + start + "Zy9X" * 5,  # main refused these two: it did not see a key in the middle of a word
+                    "err\\n" + start + "Zy9X" * 10,
+                    "task-notes-worker-queue-Bearer " + "Zy9X" * 11):  # v0.1.0 refused this one
+            with self.subTest(out):
+                self.assertEqual(self.add(output=out).returncode, 2); self.assertFalse(self.log.exists())
 
     def test_only_plain_words_after_disk_or_task_are_kept(self):
         words = "disk-space-usage-report low-disk-space-monitoring task-queue-worker-restart risk-model-configuration"
