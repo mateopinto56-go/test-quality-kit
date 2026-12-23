@@ -546,6 +546,52 @@ class ImpossibleLog(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr); self.assertIn("log was not changed", r.stderr)
         self.assertEqual(self.log.read_text(), before); self.assertEqual(other.read_text(), before)
 
+    def rerun(self, **kw):
+        return subprocess.run([sys.executable, str(BIN / "impossible-log"), "rerun", "1", "--model", "m", "--result", "now passes", "--file", str(self.log)], capture_output=True, text=True, timeout=60, **kw)
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX groups and permissions")
+    def test_rerun_writes_in_the_same_file_and_keeps_its_group_and_mode(self):
+        self.add(); before = self.log.stat()
+        others = [before.st_gid + 1] if os.geteuid() == 0 else [g for g in os.getgroups() if g != before.st_gid]
+        if others:
+            os.chown(self.log, -1, others[0])
+        self.log.chmod(0o660)
+        self.assertEqual(self.rerun().returncode, 0)
+        after = self.log.stat()
+        self.assertEqual((after.st_ino, after.st_gid, after.st_mode & 0o777), (before.st_ino, (others or [before.st_gid])[0], 0o660))
+        self.assertIn("now passes", self.log.read_text())
+        self.assertEqual([p.name for p in self.d.glob(".impossible-log-*")], [])
+
+    @unittest.skipIf(os.name == "nt", "needs a file size limit")
+    def test_a_rerun_cut_short_leaves_a_whole_copy_and_the_next_use_says_where(self):
+        for i in range(4):
+            self.add(task="Task %d" % i, output="failed\n" * 500)
+        self.log.chmod(0o644)
+        cut = textwrap.dedent("""
+            import builtins, importlib.machinery, importlib.util, os, sys
+            loader = importlib.machinery.SourceFileLoader("tool", sys.argv[1])
+            m = importlib.util.module_from_spec(importlib.util.spec_from_loader("tool", loader)); loader.exec_module(m)
+            log = os.path.realpath(sys.argv[2])
+            def cut_open(path, mode="r", *a, **k):
+                fh = builtins.open(path, mode, *a, **k)
+                if path == log and mode in ("r+", "w"):
+                    fh.write("half of the "); fh.flush(); os._exit(9)
+                return fh
+            m.open = cut_open
+            sys.exit(m.main(["rerun", "1", "--model", "m", "--result", "now passes", "--file", sys.argv[2]]))""")
+        r = subprocess.run([sys.executable, "-c", cut, str(BIN / "impossible-log"), str(self.log)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 9, "the write was not cut: " + r.stderr)
+        damaged = self.log.read_text(); self.assertTrue(damaged.startswith("half of the "))
+        copies = list(self.d.resolve().glob(".impossible-log-*")); self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].stat().st_mode & 0o777, 0o600)
+        whole = copies[0].read_text(); self.assertIn("now passes", whole); self.assertEqual(whole.count("\n## #"), 4)
+        for r in (self.add(), self.rerun(), tool("impossible-log", "list", "--file", self.log)):
+            self.assertEqual(r.returncode, 2, r.stdout); self.assertIn(str(copies[0]), r.stderr); self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual((self.log.read_text(), copies[0].read_text()), (damaged, whole))
+        subprocess.run(["cp", str(copies[0]), str(self.log)], check=True)  # what the message says
+        self.assertEqual(self.add(task="After").returncode, 0)
+        self.assertIn("## #5 After", self.log.read_text()); self.assertFalse(copies[0].exists())
+
     def test_a_log_that_cannot_be_used_is_a_clean_error(self):
         folder = self.d / "folder.md"; folder.mkdir()
         latin = self.d / "latin.md"; latin.write_bytes(b"## #1 caf\xe9\n- Reruns: none\n")

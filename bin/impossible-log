@@ -8,10 +8,11 @@
 Each entry keeps the literal prompt, the git commit the work started from (HEAD of --dir), the check that failed and its
 output (its last 4000 characters; a rerun result keeps its first 300). Known secret patterns are scrubbed; if something that still looks like a secret remains after scrubbing, the entry
 is REFUSED (exit 2) and nothing is written. Entries are only ever added; "rerun" appends to the "Reruns" line of entry N.
+While it writes, "rerun" keeps a whole copy next to the log. If it is cut short, the next use says where the copy is and stops.
 Default file: ./IMPOSSIBLE.md (or $IMPOSSIBLE_LOG).
 Exit codes: 0 ok, 2 usage error, refused entry, or a log that cannot be read or written.
 """
-import argparse, datetime as dt, os, re, shutil, subprocess, sys, tempfile
+import argparse, datetime as dt, os, re, shlex, subprocess, sys, tempfile
 try:
     import fcntl
 except ImportError:  # Windows: no lock, one worker at a time
@@ -58,30 +59,69 @@ def lock(path):
         fcntl.flock(os.open(os.path.dirname(os.path.realpath(path)), os.O_RDONLY), fcntl.LOCK_EX)
 
 
-def replace_text(path, text):
-    """Write a whole new copy and then swap it in, so a full disk or a crash cannot cost the entries already logged."""
-    path = os.path.realpath(path)
-    with open(path, "r+b") as fh:  # a read-only log is refused, not replaced
-        old = fh.read()
-    if os.stat(path).st_nlink > 1 or not os.access(os.path.dirname(path), os.W_OK):
-        # A new copy would break the hard link or not fit in the folder: write here, and undo if it fails.
-        try:
-            with open(path, "r+") as fh:
-                fh.write(text); fh.truncate()
-        except BaseException:
-            with open(path, "r+b") as fh:
-                fh.write(old); fh.truncate()
-            raise
+def copy_path(path):
+    folder, name = os.path.split(os.path.realpath(path))
+    return os.path.join(folder, ".impossible-log-copy-" + name)
+
+
+def check_copy(path):
+    """Stop if a rerun was cut short: its copy is whole, and the log may not be. Call it with the log locked."""
+    copy = copy_path(path)
+    if not os.path.lexists(copy):
         return
-    fd, tmp = tempfile.mkstemp(prefix=".impossible-log-", dir=os.path.dirname(path))
+    if os.path.exists(path):
+        with open(path, "rb") as log, open(copy, "rb") as whole:
+            same = log.read() == whole.read()
+        if same:  # cut after the write, or already put back
+            os.unlink(copy)
+            return
+    raise CutShort("a rerun was cut short and the log may be damaged. The whole log, with that rerun, is in %s. To put it back: cp %s %s" % (copy, shlex.quote(copy), shlex.quote(os.path.realpath(path))))
+
+
+class CutShort(Exception):
+    pass
+
+
+def replace_text(path, text):
+    """Write in the same file, which keeps its owner, group, permissions and links. A whole copy next to it, already on disk,
+    covers a crash in the middle; if the folder is read-only there is no copy. If the write fails, put the old text back."""
+    path = os.path.realpath(path)
+    copy = copy_path(path)
+
+    def write(name, mode, content):
+        with open(name, mode) as fh:
+            fh.write(content); fh.truncate(); fh.flush(); os.fsync(fh.fileno())
+    with open(path, "r+b") as fh:  # a read-only log is refused
+        old = fh.read()
+    if os.access(os.path.dirname(path), os.W_OK):
+        fd, tmp = tempfile.mkstemp(prefix=".impossible-log-", dir=os.path.dirname(path))  # only its owner can read it
+        os.close(fd)
+        try:
+            write(tmp, "w", text)
+            os.replace(tmp, copy)  # so a copy with this name is always whole
+        except BaseException:
+            os.unlink(tmp)
+            raise
+        if fcntl:
+            folder = os.open(os.path.dirname(path), os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            except OSError:  # not every file system can do this for a folder
+                pass
+            os.close(folder)
     try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-        shutil.copymode(path, tmp)
-        os.replace(tmp, path)
+        write(path, "r+", text)
     except BaseException:
-        os.unlink(tmp)
+        try:
+            write(path, "r+b", old)
+        except OSError:
+            check_copy(path)
+            raise CutShort("the write failed, the old text could not be put back and the log may be damaged")
+        if os.path.exists(copy):
+            os.unlink(copy)
         raise
+    if os.path.exists(copy):
+        os.unlink(copy)
 
 
 def cmd_add(a):
@@ -91,7 +131,7 @@ def cmd_add(a):
         return 2
     path = log_path(a)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    lock(path)
+    lock(path); check_copy(path)
     text = open(path).read() if os.path.exists(path) else "# Tasks not completed\n\nAppend-only log. Retry them when a new model or tool is available.\n"
     n = max([int(x) for x in entries(text)] + [0]) + 1
     entry = ("\n## #%d %s (%s)\n- Date: %s\n- Base commit: %s\n- Prompt:\n\n```text\n%s\n```\n- Check that failed: `%s`\n- Output:\n\n```text\n%s\n```\n%s- Reruns: none\n"
@@ -108,7 +148,7 @@ def cmd_rerun(a):
     path = log_path(a)
     if not os.path.exists(path):
         print("error: no log at %s" % path, file=sys.stderr); return 2
-    lock(path)
+    lock(path); check_copy(path)
     text = open(path).read()
     if str(a.n) not in entries(text):
         print("error: no entry #%d" % a.n, file=sys.stderr); return 2
@@ -131,6 +171,8 @@ def cmd_rerun(a):
 
 def cmd_list(a):
     path = log_path(a)
+    if os.path.lexists(copy_path(path)):
+        lock(path); check_copy(path)  # wait: another process may be in the middle of a rerun
     if not os.path.exists(path):
         print("(no log yet)"); return 0
     for m in re.finditer(r"^## #(\d+) (.*)$", open(path).read(), re.M):
@@ -157,6 +199,8 @@ def main(argv=None):
     except BrokenPipeError:  # the reader (head, less) stopped: the log is fine
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains again on exit
         return 0
+    except CutShort as e:
+        print("error: %s" % e, file=sys.stderr); return 2
     except (OSError, UnicodeError) as e:
         print("error: %s (log: %s)" % (e, log_path(a)), file=sys.stderr); return 2
 
