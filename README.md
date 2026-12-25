@@ -39,7 +39,7 @@ Without `--run`, `affected-tests` only lists the affected test files. Exit codes
 
 ## Limits
 
-- `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow.
+- `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow. The copies, also the one for the first run without changes, leave out `.git`, `node_modules`, `.venv` and `venv`: if your tests need one, create it inside the command, as in `npm ci && npm test`. After each run it ends what the command left running, but not a process that moved to its own session (`setsid`).
 - `affected-tests` is a **static** graph: dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
 - `tree-bounded-run` samples memory every `--poll` seconds and can miss a shorter spike; RSS counts shared pages once per process. Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than `--max-mem-mb` without being stopped.
 - `impossible-log` scrubs known secret shapes and refuses entries that still look like a secret, but it cannot guarantee that no sensitive text remains: review entries before sharing them.

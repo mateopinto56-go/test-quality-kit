@@ -1,5 +1,5 @@
 import sys; sys.dont_write_bytecode = True
-import importlib.machinery, importlib.util, json, os, signal, subprocess, tempfile, textwrap, time, unittest
+import importlib.machinery, importlib.util, json, os, signal, socket, subprocess, tempfile, textwrap, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -67,6 +67,58 @@ class MutateCheck(unittest.TestCase):
         before = (d / "src/calc.py").read_text()
         tool("mutate-check", d / "m.json")
         self.assertEqual((d / "src/calc.py").read_text(), before)
+
+    def test_tests_that_need_a_folder_that_is_not_copied_are_a_setup_error(self):
+        for folder in (".git", "node_modules", ".venv", "venv"):
+            with self.subTest(folder=folder):
+                d = self.project(self.WEAK)
+                (d / folder).mkdir()
+                cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "test -d %s && %s" % (folder, cfg["command"])
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")  # every mutant would count as killed, and nothing was tested
+                self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn("node_modules, .venv and venv are not copied", r.stderr)
+
+    def test_a_server_left_running_does_not_answer_the_next_run(self):
+        d = self.project(self.GOOD)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+        write(d, {"server.py": """\
+            import http.server, sys
+            http.server.HTTPServer.allow_reuse_address = True
+            http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()
+            """, "check.py": """\
+            import sys, time, urllib.request
+            for _ in range(100):
+                try:
+                    page = urllib.request.urlopen("http://127.0.0.1:%s/page.html" % sys.argv[1], timeout=5).read()
+                    sys.exit(b"Shop" not in page)
+                except urllib.error.HTTPError:
+                    sys.exit(1)
+                except OSError:
+                    time.sleep(0.1)
+            sys.exit(1)
+            """, "page.html": "Shop, price 10\n"})
+        cfg = {"command": "python3 server.py %d & python3 check.py %d" % (port, port), "timeout": 60,
+               "mutants": [{"name": "price", "file": "page.html", "find": "10", "replace": "99"}]}
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")  # nobody checks the price
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertRegex(r.stdout, r"SURVIVED\s+price")
+        self.assertFalse(running("server.py %d" % port))
+
+    def test_what_cannot_be_read_is_a_setup_error_not_a_survivor(self):
+        def not_text(d, cfg): (d / "src/calc.py").write_bytes(b"# \xff\nreturn a + b\n")
+        def pipe(d, cfg): os.mkfifo(d / "pipe")
+        def number(d, cfg): cfg["command"] = 5
+        for change in (not_text, pipe, number, None):
+            with self.subTest(change=change):
+                d = self.project(self.GOOD)
+                cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "true"
+                if change:
+                    change(d, cfg)
+                (d / "m.json").write_text(json.dumps(cfg if change else [cfg]))
+                r = tool("mutate-check", d / "m.json", env={"PYTHONUTF8": "1"})
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("error: ", r.stderr); self.assertNotIn("Traceback", r.stderr)
 
     def test_failing_baseline_and_missing_text_are_setup_errors(self):
         d = self.project(self.GOOD.replace("5)", "6)"))
