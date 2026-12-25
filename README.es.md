@@ -39,7 +39,7 @@ Sin `--run`, `affected-tests` solo lista los archivos de prueba afectados. Los c
 
 ## Límites
 
-- `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos.
+- `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos. Las copias, también la de la primera pasada sin cambios, van sin `.git`, `node_modules`, `.venv` ni `venv`: si tus pruebas necesitan algo de eso, créalo dentro de la orden, como en `npm ci && npm test`. Después de cada pasada termina lo que la orden dejó corriendo, pero no un proceso que se fue a su propia sesión (`setsid`).
 - `affected-tests` usa un grafo **estático**: los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI. Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas: en cualquier parte del repositorio con `--since`, pero solo dentro de `--root` si nombras los archivos.
 - `tree-bounded-run` mide la memoria cada `--poll` segundos y puede perder un pico más corto; la memoria residente cuenta las páginas compartidas una vez por proceso. No cuenta la memoria que el sistema ha comprimido (macOS lo hace con los procesos quietos) o pasado a swap, así que una orden puede usar más de `--max-mem-mb` sin que la corte.
 - `impossible-log` limpia formas conocidas de secretos y rechaza las entradas que aún parecen uno, pero no puede garantizar que no quede texto sensible: revisa las entradas antes de compartirlas.

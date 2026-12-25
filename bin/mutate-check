@@ -9,9 +9,11 @@ CONFIG.json:
    "timeout": 120,                                          # seconds per run, above 0; null: no limit (a timeout counts as "killed")
    "mutants": [{"name": "flip-plus", "file": "src/calc.py", "find": "a + b", "replace": "a - b", "all": false}]}
 
-Each mutant is applied to a COPY of the project (your files are never touched). The baseline must pass first.
+Each mutant is applied to a COPY of the project (your files are never touched). The baseline must pass first,
+also in a copy. The copies leave out .git, node_modules, .venv, venv and the caches of Python.
 A mutant is KILLED when the command fails (the tests noticed the change) and SURVIVES when it still passes
-(the tests do not protect that rule). A mutant whose "find" text does not exist is an error. "file" must be relative and stay inside the project\n(absolute paths and ".." are a configuration error, exit 2). The command runs with shell=True; on timeout its whole process group is killed.
+(the tests do not protect that rule). A mutant whose "find" text does not exist is an error. "file" must be relative and stay inside the project\n(absolute paths and ".." are a configuration error, exit 2). The command runs with shell=True; after each run,
+whatever is still running in its process group is killed.
 Exit codes: 0 every mutant killed, 1 at least one survivor, 2 setup error (bad config, failing baseline, missing text).
 """
 import argparse, json, os, shutil, signal, subprocess, sys, tempfile
@@ -21,11 +23,13 @@ IGNORE = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", 
 
 
 def run_command(cmd, cwd, timeout):
-    """Run the command through the shell in its own process group; on timeout kill the whole group."""
+    """Run the command through the shell in its own process group, and leave nothing of that group running."""
     p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         return p.wait(timeout=timeout)
-    except BaseException as e:  # whatever went wrong, do not leave the command running
+    except subprocess.TimeoutExpired:
+        return 124
+    finally:  # also when all went well: a server left running would answer the next run from this copy
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -34,9 +38,6 @@ def run_command(cmd, cwd, timeout):
             p.wait(timeout=5)  # a Ctrl-C at the wrong moment leaves the lock of Popen taken: never wait here without a limit
         except subprocess.TimeoutExpired:
             pass
-        if isinstance(e, subprocess.TimeoutExpired):
-            return 124
-        raise
 
 
 def inside(work, rel):
@@ -81,9 +82,16 @@ def main(argv=None):
     if timeout is not None and (type(timeout) not in (int, float) or not timeout > 0):  # NaN is never > 0
         print("error: bad config: timeout must be a number of seconds above 0, without quotes, or null for no limit (got %s)" % json.dumps(timeout), file=sys.stderr)
         return 2
-    if run_command(command, base, timeout) != 0:
-        print("error: the baseline fails; fix the tests before mutating", file=sys.stderr)
-        return 2
+    tmp = tempfile.mkdtemp(prefix="mutate-")
+    try:  # in a copy, as the mutants: what is missing there would kill them all
+        work = os.path.join(tmp, "p")
+        shutil.copytree(base, work, ignore=IGNORE, ignore_dangling_symlinks=True)
+        if run_command(command, work, timeout) != 0:
+            print("error: the baseline fails; fix the tests before mutating (they run in a copy: .git, node_modules, .venv and venv are not copied)", file=sys.stderr)
+            return 2
+    finally:
+        if not a.keep:
+            shutil.rmtree(tmp, ignore_errors=True)
     for m in selected:
         if inside(base, m.get("file")) is None:
             print("error: bad config: mutant %r: file must be a relative path inside the project (no absolute path, no ..)" % m.get("name"), file=sys.stderr)
@@ -128,4 +136,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as e:  # Python would exit with 1, and here 1 means a survivor
+        print("error: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(2)

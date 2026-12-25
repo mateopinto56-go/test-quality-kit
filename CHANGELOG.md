@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.1
+
+### Fixed
+
+`mutate-check` could say that every change was noticed when nothing had been tested. This happens in v0.1.0 (11 December 2026) and v0.2.0 (23 December 2026).
+
+- **When it happens:** your tests need `.git`, `node_modules`, `.venv` or `venv` inside the project folder. The first run, with the code unchanged, was in your project. The runs with a change were in copies without those folders, so the tests failed there for that reason, and each failure counted as `KILLED`, with exit code 0.
+- **What it does now:** the first run is in a copy too. If the tests cannot pass there, it stops with exit code 2 and says which folders are not copied.
+- **What to do:** if your tests need one of those folders, do not trust a result of all `KILLED` from those versions. Run it again with this one, and create the folder inside the command: `npm ci && npm test`.
+
+Also fixed:
+
+- A server or another process that the command leaves running is now ended after each run. Before, it could answer the next one with the files of an earlier copy.
+- A project that cannot be copied, a file that is not text and a malformed config ended with exit code 1, the code for a survivor. Now they end with 2.
+
 ## v0.2.0
 
 ### Fixed
