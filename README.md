@@ -13,6 +13,16 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 
 > **Known problem (all versions since v0.1.0):** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, you lose what was in it. For example, `tree-bounded-run --log data.txt -- sort data.txt` leaves `data.txt` empty and exits with 0. To avoid it, give `--log` the name of a new file, or leave `--log` out: the log then goes to a new temporary file.
 
+## Try it with one command
+
+```sh
+uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-quality-kit/v0.2.1/bin/tree-bounded-run --max-mem-mb 100 -- python3 -c 'import time; x = bytearray(3 * 10**8); time.sleep(9)'
+```
+
+The Python command asks for about 300 MB; `tree-bounded-run` stops it for going over the 100 MB cap and exits with 125. You need [uv](https://docs.astral.sh/uv/); there is nothing to clone.
+
+![Terminal: tree-bounded-run stops a command that goes over 100 MB, exit 125](docs/demo.gif)
+
 ## Install
 
 ```sh
