@@ -13,6 +13,16 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 
 > **Problema conocido (todas las versiones desde la v0.1.0):** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, pierdes lo que tenía. Por ejemplo, `tree-bounded-run --log datos.txt -- sort datos.txt` deja `datos.txt` vacío y sale con 0. Para evitarlo, pon en `--log` el nombre de un archivo nuevo, o no uses `--log`: el registro va entonces a un archivo temporal nuevo.
 
+## Pruébalo con una sola orden
+
+```sh
+uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-quality-kit/v0.2.1/bin/tree-bounded-run --max-mem-mb 100 -- python3 -c 'import time; x = bytearray(3 * 10**8); time.sleep(9)'
+```
+
+La orden de Python pide unos 300 MB; `tree-bounded-run` la detiene por pasar del tope de 100 MB y sale con 125. Necesitas [uv](https://docs.astral.sh/uv/); no hay que clonar nada.
+
+![Terminal: tree-bounded-run detiene una orden que pasa de 100 MB, salida 125](docs/demo.gif)
+
 ## Instalación
 
 ```sh
