@@ -25,7 +25,8 @@ LEAKY executed=3 passed=3 failed=0 refused=0 can_start_processes=3 left_running=
 ## Use
 
 ```sh
-cd tools/leaky-tests && blood build -o leaky-tests
+git clone https://github.com/mateopinto56-go/test-quality-kit.git
+cd test-quality-kit/tools/leaky-tests && blood build -o leaky-tests
 cd your-package && /path/to/leaky-tests        # extra arguments go to `blood test`
 ```
 
