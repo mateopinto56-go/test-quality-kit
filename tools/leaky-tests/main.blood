@@ -167,7 +167,7 @@ fn program(command: str) -> str {
 fn cross_off(mut named: Vec<str>, command: str, loosely: bool) -> bool {
     for i in 0..named.len() {
         if named[i] == command || (loosely && program(named[i]) == program(command)) {
-            let _ = named.remove(i)
+            let _ = named.remove(i) catch { _ => return false }
             return true
         }
     }
