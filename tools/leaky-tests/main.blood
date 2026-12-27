@@ -10,37 +10,68 @@ const USAGE: str = """
     processes run again, one at a time, to find which one did it. Processes left behind
     are ended; --keep leaves them running.
 
-    Exit codes: 0 nothing left behind; 1 a test left a process; 2 usage or setup error;
-    otherwise the exit code of `blood test`.
+    Exit codes: 0 nothing left behind; 1 a test left a process, or a test failed;
+    2 usage or setup error; otherwise the exit code of `blood test`.
     """
 
-pub struct Proc { pid: u64, group: u64, command: str }
+pub struct Proc { pid: u64, parent: u64, group: u64, command: str }
 
-/// Rows of `ps -axo pid=,pgid=,command=`. A row that cannot be read is skipped.
+/// Takes the number at the start of `rest`. None when there is none.
+fn number(rest: str) -> Option<u64> {
+    let at = rest.find(" ") catch { _ => return .None }
+    .Some(std.num.parse_u64(rest[0..at]) catch { _ => return .None })
+}
+
+fn after_number(rest: str) -> str {
+    let at = rest.find(" ") catch { _ => rest.len() }
+    rest[at..rest.len()].trim().clone()
+}
+
+/// Rows of `ps -axo pid=,ppid=,pgid=,command=`. A row that cannot be read is skipped.
 pub fn parse_ps(text: str) -> Vec<Proc> {
     let out: Vec<Proc> = []
     for line in text.lines() {
-        let rest = line.trim()
-        let a = rest.find(" ") catch { _ => continue }
-        let pid = std.num.parse_u64(rest[0..a]) catch { _ => continue }
-        let tail = rest[a..rest.len()].trim()
-        let b = tail.find(" ") catch { _ => continue }
-        let group = std.num.parse_u64(tail[0..b]) catch { _ => continue }
-        out.push(Proc { pid, group, command: tail[b..tail.len()].trim() })
+        let a = line.trim().clone()
+        let b = after_number(a)
+        let c = after_number(b)
+        if number(a) is .Some(pid) { if number(b) is .Some(parent) { if number(c) is .Some(group) {
+            out.push(Proc { pid, parent, group, command: after_number(c) })
+        } } }
     }
     out
 }
 
-/// New processes whose group leader has ended. `blood test` gives each test its own group,
-/// so what outlives the test keeps the number of a leader that is gone.
-pub fn left_behind(before: [Proc], after: [Proc]) -> Vec<Proc> {
+/// Who adopts an orphan: process 1, or one above this one (a CI runner, for example).
+fn adopters(all: [Proc], me: u64) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    let _ = out.insert(1)
+    let at = me
+    for _ in 0..all.len() {
+        let up: u64 = 0
+        for p in all { if p.pid == at { up = p.parent } }
+        if up == 0 { return out }
+        let _ = out.insert(up)
+        at = up
+    }
+    out
+}
+
+/// New processes that outlived their test: their group leader has ended (`blood test` gives each
+/// test its own group), or they lead their own group and lost their parent.
+pub fn left_behind(before: [Proc], after: [Proc], me: u64) -> Vec<Proc> {
     let old: Set<u64> = Set.new()
     for p in before { let _ = old.insert(p.pid) }
     let alive: Set<u64> = Set.new()
     for p in after { let _ = alive.insert(p.pid) }
+    let takes = adopters(after, me)
     let out: Vec<Proc> = []
     for p in after {
-        if !old.contains(p.pid) && !alive.contains(p.group) { out.push(p.clone()) }
+        // Blood keeps its own test worker alive between runs.
+        if old.contains(p.pid) || p.command.contains(" --internal-") { continue }
+        let orphan = takes.contains(p.parent)
+        // Its parent was here before the tests and is not above us: it belongs to somebody else.
+        if !orphan && old.contains(p.parent) { continue }
+        if !alive.contains(p.group) || (orphan && p.group == p.pid) { out.push(p.clone()) }
     }
     out
 }
@@ -52,7 +83,7 @@ fn still_there(p: Proc, now: [Proc]) -> bool {
 
 struct Suite { can_spawn: Vec<str>, trouble: Vec<str>, counts: str }
 
-/// The counts, the tests that hold the Process capability, and what failed or was refused.
+/// The counts, the tests that can start a process, and what failed or was refused.
 fn read_suite(json: str) -> Suite fails { std.json.Bad, NotFound } {
     let all = std.json.Value.parse(json)?
     let s = Suite { can_spawn: [], trouble: [], counts: "" }
@@ -64,11 +95,14 @@ fn read_suite(json: str) -> Suite fails { std.json.Bad, NotFound } {
     let choices = all.get("choices")?
     for i in 0..choices.len() {
         let c = choices.at(i)?
-        if c.get("process")?.as_bool() ?? false {
+        // `process` misses the ones that start it from C; those have their own tier.
+        let from_c = ((c.get("tier") catch { _ => c.get("name")? }).as_str() ?? "") == "HostEffectful"
+        if from_c || (c.get("process")?.as_bool() ?? false) {
             s.can_spawn.push(c.get("name")?.as_str() ?? "")
         }
         let seen = c.get("observation")?
-        if ((seen.get("stop") catch { _ => continue }).as_str() ?? "") != "Complete" {
+        let stop = (seen.get("stop") catch { _ => continue }).as_str() ?? ""
+        if stop != "Complete" && stop != "Skipped" {
             s.trouble.push("${c.get("name")?.as_str() ?? ""}: ${seen.get("detail")?.as_str() ?? ""}")
         }
     }
@@ -78,7 +112,7 @@ fn read_suite(json: str) -> Suite fails { std.json.Bad, NotFound } {
 fn processes() -> Vec<Proc> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command("ps")
     std.sys.arg(mut cmd, "-axo")
-    std.sys.arg(mut cmd, "pid=,pgid=,command=")
+    std.sys.arg(mut cmd, "pid=,ppid=,pgid=,command=")
     parse_ps(std.sys.Process.run(cmd)?.stdout)
 }
 
@@ -87,7 +121,7 @@ fn folder_of(pid: u64) -> str needs { std.sys.Process, std.sys.Fs } fails { std.
     if std.sys.Fs.exists("/proc/self/cwd")? {
         return std.sys.Fs.read_link("/proc/$pid/cwd") catch { _ => "" }
     }
-    let cmd = std.sys.command("lsof")
+    let cmd = std.sys.command("/usr/sbin/lsof")
     for a in ["-a", "-d", "cwd", "-p", "$pid", "-Fn"] { std.sys.arg(mut cmd, a) }
     let out = std.sys.Process.run_status(cmd)?
     for line in out.stdout.lines() {
@@ -106,10 +140,10 @@ fn run_tests(args: [str], root: str) -> Run needs { std.sys.Process, std.sys.Fs,
     for a in args { std.sys.arg(mut cmd, a) }
     let out = std.sys.Process.run_status(cmd)?
     let left: Vec<Proc> = []
-    let suspects = left_behind(before, processes()?)
+    let suspects = left_behind(before, processes()?, std.sys.Process.pid().to_u64())
     if suspects.is_empty() { return Run { out, left } }
     // A second look a moment later, so a process that was already ending is not blamed.
-    std.sys.Clock.sleep(std.time.millis(300))
+    std.sys.Clock.sleep(std.time.seconds(1))
     let now = processes()?
     for p in suspects {
         if !still_there(p, now) { continue }
@@ -123,6 +157,12 @@ fn end_all(left: [Proc]) needs { std.sys.Process } {
     for p in left { std.sys.Process.kill(p.pid, 9) catch { _ => {} } }
 }
 
+/// The program of a command line. Its arguments may change from run to run (a free port).
+fn program(command: str) -> str {
+    let at = command.find(" ") catch { _ => command.len() }
+    command[0..at].clone()
+}
+
 fn code_of(e: std.sys.Exit) -> u8 {
     match e { .Code(c) => c, _ => 1 }
 }
@@ -132,6 +172,8 @@ fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.Io
     let first = run_tests(args, root)?
     let suite = read_suite(first.out.stdout) catch { _ => {
         std.sys.Stdio.eprintln("${first.out.stdout}${first.out.stderr}")
+        for p in first.left { std.sys.Stdio.eprintln("left running: ${p.command}") }
+        if !keep { end_all(first.left) }
         return 2
     } }
     let code = code_of(first.out.status)
@@ -146,13 +188,16 @@ fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.Io
     for name in suite.can_spawn {
         let one = run_tests(["-k", name.clone(), "--exact"], root)?
         end_all(one.left)
+        // `--exact` also runs a test whose longer name ends the same way.
+        let ran = read_suite(one.out.stdout) catch { _ => Suite { can_spawn: [], trouble: [], counts: "" } }
+        let who = if ran.can_spawn.len() > 1 { std.text.join(ran.can_spawn, " or ") } else { name.clone() }
         for p in one.left {
-            std.sys.Stdio.write_out(std.bytes.of_str("LEAK $name\n  ${p.command}\n"))?
-            let _ = named.insert(p.command.clone())
+            std.sys.Stdio.write_out(std.bytes.of_str("LEAK $who\n  ${p.command}\n"))?
+            let _ = named.insert(program(p.command))
         }
     }
     for p in first.left {
-        if !named.contains(p.command) { std.sys.Stdio.write_out(std.bytes.of_str("LEAK (not seen again when tests ran alone)\n  ${p.command}\n"))? }
+        if !named.contains(program(p.command)) { std.sys.Stdio.write_out(std.bytes.of_str("LEAK (not seen again when tests ran alone)\n  ${p.command}\n"))? }
     }
     std.sys.Stdio.write_out(std.bytes.of_str("LEAKY ${suite.counts}can_start_processes=${suite.can_spawn.len()} left_running=${first.left.len()}\n"))?
     1
@@ -175,18 +220,18 @@ pub fn main() -> u8 {
 }
 
 test "reads ps rows" {
-    let p = parse_ps("  12   9 sleep 41 5\nbroken\n 7 7 sh\n")
+    let p = parse_ps("  12 1  9 sleep 41 5\nbroken\n 7 1 7 sh\n")
     assert p.len() == 2
-    assert p[0].pid == 12 && p[0].group == 9
+    assert p[0].pid == 12 && p[0].parent == 1 && p[0].group == 9
     assert p[0].command == "sleep 41 5"
 }
 
-test "only a new process without a living leader is left behind" {
-    let before = parse_ps("5 5 shell\n6 4 old orphan\n")
-    let after = parse_ps("5 5 shell\n6 4 old orphan\n20 20 daemon\n21 5 child\n22 19 leaked\n")
-    let left = left_behind(before, after)
-    assert left.len() == 1
-    assert left[0].pid == 22
+test "an orphan is left behind, a process of another terminal is not" {
+    let before = parse_ps("5 1 5 shell\n8 5 8 leaky-tests\n9 1 9 other shell\n6 1 4 old orphan\n")
+    let after = parse_ps("5 1 5 shell\n8 5 8 leaky-tests\n9 1 9 other shell\n6 1 4 old orphan\n22 1 19 leaked\n23 1 23 own group\n24 9 30 other pipeline\n25 1 25 blood --internal-arm64-test-worker\n")
+    let left = left_behind(before, after, 8)
+    assert left.len() == 2
+    assert left[0].pid == 22 && left[1].pid == 23
 }
 
 test "reads the counts, who can start processes and what failed" {
@@ -199,8 +244,12 @@ test "reads the counts, who can start processes and what failed" {
 }
 
 test "a process that ended or changed group is not blamed" {
-    let p = parse_ps("22 19 leaked\n")
-    assert still_there(p[0], parse_ps("5 5 shell\n22 19 leaked\n"))
-    assert !still_there(p[0], parse_ps("5 5 shell\n"))
-    assert !still_there(p[0], parse_ps("22 22 other\n"))
+    let p = parse_ps("22 1 19 leaked\n")
+    assert still_there(p[0], parse_ps("5 1 5 shell\n22 1 19 leaked\n"))
+    assert !still_there(p[0], parse_ps("5 1 5 shell\n"))
+    assert !still_there(p[0], parse_ps("22 1 22 other\n"))
+}
+
+test "a free port in the command does not make another leak" {
+    assert program("server --port 53121") == program("server --port 60002")
 }

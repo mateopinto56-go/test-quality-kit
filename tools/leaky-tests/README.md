@@ -16,7 +16,9 @@ LEAK flaky.leaves another
 LEAKY executed=3 passed=3 failed=0 refused=0 can_start_processes=3 left_running=2
 ```
 
-**What it misses:** a process that starts its own group or session (`setsid`, most daemons), and one that changes to a folder outside the project. Neither is reported.
+**It ends processes.** What it takes for a leak gets SIGKILL: new while the tests ran, working inside the project folder, and without the process that started it. It cannot tell a leak from something you started there yourself at that moment and left in the background, such as a `./dev.sh` that starts a server and exits, or a second `leaky-tests` in the same folder. Do not do that while it runs.
+
+**What it misses:** a process that changes to a folder outside the project, as many daemons do.
 
 **Version:** written for and tested with Blood 0.0.24. Blood is pre-alpha and changes without keeping compatibility, so a newer version may break this tool.
 
@@ -27,17 +29,17 @@ cd tools/leaky-tests && blood build -o leaky-tests
 cd your-package && /path/to/leaky-tests        # extra arguments go to `blood test`
 ```
 
-Exit code: 0 nothing left behind, 1 a test left a process, 2 usage or setup error, otherwise the exit code of `blood test`.
+Exit code: 0 nothing left behind, 1 a test left a process or a test failed, 2 usage or setup error, otherwise the exit code of `blood test`.
 
-Processes left behind are ended with SIGKILL. `--keep` leaves the ones from the full run alive; those from the repeated runs are always ended.
+`--keep` leaves the processes from the full run alive; those from the repeated runs are always ended. If a kept process holds a fixed port, the test that started it cannot start it again, and the leak is reported without a name.
+
+The repeated runs do not use your extra arguments. A leak that needs `--release`, for example, is reported without a name.
 
 ## How it works
 
-1. It runs the suite once and compares the process list before and after. Blood gives each test its own process group, so a new process whose group leader is gone, working inside the project folder, was left by a test.
+1. It runs the suite once and compares the process list before and after. Blood gives each test its own process group, so a new process whose group leader is gone was left by a test. So was one that leads its own group and lost its parent, which is how `std.sys.SpawnOptions.piped()` starts them. Only those working inside the project folder count.
 2. If there is none, that is all.
-3. If there is one, it repeats only the tests that hold the `Process` capability, one at a time, and names the ones that do it again.
-
-A process started from the project folder by something else at that moment, whose parent has already ended, would be taken for a leak.
+3. If there is one, it looks again a second later, repeats only the tests that can start a process, one at a time, and names the ones that do it again.
 
 ## Tests
 
