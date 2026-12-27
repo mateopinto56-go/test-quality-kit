@@ -1,0 +1,4 @@
+Package {
+    name: "flaky"
+    test_caps: [.Process, .Fs, .Env, .Stdio]
+}

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Unit tests, then six runs of the built tool on copies of example/. Needs `blood` 0.0.24 on PATH.
+set -u
+here="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"; bad=0
+cp "$here"/*.blood "$work"/ && cd "$work" || exit 2
+blood test || bad=1
+blood build -o leaky-tests || exit 2
+base="$(cat "$here/example/flaky.blood")"
+
+check() { # NAME EXPECTED_EXIT EXPECTED_TEXT SOURCE
+  mkdir -p "$work/$1"; cp "$here/example/package.blood" "$work/$1/"; printf '%s\n' "$4" > "$work/$1/flaky.blood"
+  out="$(cd "$work/$1" && "$work/leaky-tests" 2>&1)"; code=$?
+  if [ "$code" = "$2" ] && [[ "$out" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: exit $code, wanted $2 and: $3"; echo "$out"; bad=1; fi
+}
+leak='sleep 34[12] >/dev/null 2>&1 & '
+once='[ -e seen ] || { touch seen; sleep 343 >\/dev\/null 2>\&1 \& }; '
+check leaks 1 $'LEAK flaky.leaves a child\n  sleep 341' "$base"
+check clean 0 "left_running=0" "$(sed "s#$leak##" <<<"$base")"
+check already_ending 0 "left_running=0" "$(sed 's/sleep 34[12]/sleep 0.12/' <<<"$base")"
+check only_once 1 "not seen again when tests ran alone" "$(sed "s#sleep 341 >/dev/null 2>&1 & #$once#" <<<"$base")"
+check failing_test 1 "FAILED executed=3" "$(sed "s#$leak##; s/exit 0/exit 3/" <<<"$base")"
+check does_not_compile 2 "refused=1" "broken("
+if ps -axo command= | grep -qE '^sleep 34[123]$'; then echo "FAIL a process is still running"; bad=1; else echo "ok   nothing left running"; fi
+exit $bad
