@@ -57,4 +57,4 @@ bash bench/series.sh /tmp/leaky 3 && bash bench/compare.sh /tmp/leaky    # three
 CAP=60 HAND=1 bash bench/compare.sh /path/to/blood/pkg/walk     # Blood's own tests, at tag v0.0.24
 ```
 
-With nothing left behind it needs one run of the suite, so it is much faster than running each test alone. When something is left behind it repeats every test that can start a process, and then it takes about as long as the by-hand way.
+With nothing left behind it needs one run of the suite, so it is much faster than running each test alone. When something is left behind it repeats every test that can start a process, and then it is slower than the by-hand way. What it saves there is the work of doing it, not time.
