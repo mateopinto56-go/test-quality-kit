@@ -98,7 +98,7 @@ fn folder_of(pid: u64) -> str needs { std.sys.Process, std.sys.Fs } fails { std.
 
 struct Run { out: std.sys.Output, left: Vec<Proc> }
 
-fn run_tests(args: [str], root: str) -> Run needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+fn run_tests(args: [str], root: str) -> Run needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero } {
     let before = processes()?
     let cmd = std.sys.command("blood")
     std.sys.arg(mut cmd, "test")
@@ -108,7 +108,8 @@ fn run_tests(args: [str], root: str) -> Run needs { std.sys.Process, std.sys.Fs 
     let left: Vec<Proc> = []
     let suspects = left_behind(before, processes()?)
     if suspects.is_empty() { return Run { out, left } }
-    // A second look, so a process that was already ending is not blamed.
+    // A second look a moment later, so a process that was already ending is not blamed.
+    std.sys.Clock.sleep(std.time.millis(300))
     let now = processes()?
     for p in suspects {
         if !still_there(p, now) { continue }
