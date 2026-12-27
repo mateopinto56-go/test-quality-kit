@@ -22,4 +22,8 @@ check only_once 1 "not seen again when tests ran alone" "$(sed "s#sleep 341 >/de
 check failing_test 1 "FAILED executed=3" "$(sed "s#$leak##; s/exit 0/exit 3/" <<<"$base")"
 check does_not_compile 2 "refused=1" "broken("
 if ps -axo command= | grep -qE '^sleep 34[123]$'; then echo "FAIL a process is still running"; bad=1; else echo "ok   nothing left running"; fi
+(cd "$work/leaks" && "$work/leaky-tests" --keep > /dev/null 2>&1)
+kept="$(ps -axo pid=,command= | awk '$2 == "sleep" && $3 ~ /^34[12]$/ {print $1}')"
+if [ "$(wc -w <<<"$kept" | tr -d ' ')" = 2 ]; then echo "ok   keep"; else echo "FAIL keep: wanted 2 processes, got: $kept"; bad=1; fi
+for p in $kept; do kill "$p"; done
 exit $bad
