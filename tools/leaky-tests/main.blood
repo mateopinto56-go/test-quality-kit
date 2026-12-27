@@ -163,6 +163,17 @@ fn program(command: str) -> str {
     command[0..at].clone()
 }
 
+/// Crosses one command off the list: the same one or, `loosely`, one of the same program.
+fn cross_off(mut named: Vec<str>, command: str, loosely: bool) -> bool {
+    for i in 0..named.len() {
+        if named[i] == command || (loosely && program(named[i]) == program(command)) {
+            let _ = named.remove(i)
+            return true
+        }
+    }
+    false
+}
+
 fn code_of(e: std.sys.Exit) -> u8 {
     match e { .Code(c) => c, _ => 1 }
 }
@@ -184,7 +195,7 @@ fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.Io
         return code
     }
     if !keep { end_all(first.left) }
-    let named: Set<str> = Set.new()
+    let named: Vec<str> = []
     for name in suite.can_spawn {
         let one = run_tests(["-k", name.clone(), "--exact"], root)?
         end_all(one.left)
@@ -193,11 +204,13 @@ fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.Io
         let who = if ran.can_spawn.len() > 1 { std.text.join(ran.can_spawn, " or ") } else { name.clone() }
         for p in one.left {
             std.sys.Stdio.write_out(std.bytes.of_str("LEAK $who\n  ${p.command}\n"))?
-            let _ = named.insert(program(p.command))
+            named.push(p.command.clone())
         }
     }
-    for p in first.left {
-        if !named.contains(program(p.command)) { std.sys.Stdio.write_out(std.bytes.of_str("LEAK (not seen again when tests ran alone)\n  ${p.command}\n"))? }
+    let rest: Vec<Proc> = []
+    for p in first.left { if !cross_off(mut named, p.command, false) { rest.push(p.clone()) } }
+    for p in rest {
+        if !cross_off(mut named, p.command, true) { std.sys.Stdio.write_out(std.bytes.of_str("LEAK (not seen again when tests ran alone)\n  ${p.command}\n"))? }
     }
     std.sys.Stdio.write_out(std.bytes.of_str("LEAKY ${suite.counts}can_start_processes=${suite.can_spawn.len()} left_running=${first.left.len()}\n"))?
     1
@@ -251,5 +264,9 @@ test "a process that ended or changed group is not blamed" {
 }
 
 test "a free port in the command does not make another leak" {
-    assert program("server --port 53121") == program("server --port 60002")
+    let named: Vec<str> = ["server --port 53121", "sleep 9"]
+    assert !cross_off(mut named, "server --port 60002", false)
+    assert cross_off(mut named, "server --port 60002", true)
+    assert !cross_off(mut named, "server --port 60002", true)
+    assert cross_off(mut named, "sleep 9", false)
 }
