@@ -52,6 +52,9 @@ Needs `ps`; on macOS also `lsof`.
 `bench/compare.sh` runs both ways ten times and checks that they name the same tests: this tool, and the by-hand way (each test alone, with the process list before and after).
 
 ```sh
-bash bench/series.sh /tmp/series && bash bench/compare.sh /tmp/series
+bash bench/series.sh /tmp/clean 0 && bash bench/compare.sh /tmp/clean    # nothing left behind
+bash bench/series.sh /tmp/leaky 3 && bash bench/compare.sh /tmp/leaky    # three tests leave a process
 CAP=60 HAND=1 bash bench/compare.sh /path/to/blood/pkg/walk     # Blood's own tests, at tag v0.0.24
 ```
+
+With nothing left behind it needs one run of the suite, so it is much faster than running each test alone. When something is left behind it repeats every test that can start a process, and then it takes about as long as the by-hand way.
