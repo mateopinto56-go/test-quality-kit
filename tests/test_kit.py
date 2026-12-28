@@ -1,5 +1,5 @@
 import sys; sys.dont_write_bytecode = True
-import importlib.machinery, importlib.util, json, os, signal, socket, subprocess, tempfile, textwrap, time, unittest
+import importlib.machinery, importlib.util, json, os, re, signal, socket, subprocess, tempfile, textwrap, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -245,6 +245,21 @@ class MutateCheck(unittest.TestCase):
         r = tool("mutate-check", d / "m.json")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stderr)
+
+
+    def test_the_block_to_copy_into_github_actions(self):
+        root = BIN.parent
+        action = (root / "action.yml").read_text()
+        default, run = re.search(r"default: (\S+)", action)[1], re.search(r"run: (.+)", action)[1]
+        for name in ("README.md", "README.es.md"):
+            config = re.search(r"```json\n(.*?)```", (root / name).read_text(encoding="utf-8"), re.S)[1]
+            for tests, code, word in ((self.WEAK, 1, "SURVIVED"), (self.GOOD, 0, "KILLED")):
+                with self.subTest(readme=name, word=word):
+                    d = self.project(tests)
+                    (d / default).write_text(config)
+                    r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=d, capture_output=True, text=True, timeout=120,
+                                       env={**os.environ, "GITHUB_ACTION_PATH": str(root), "MUTATE_CHECK_CONFIG": default})
+                    self.assertEqual((r.returncode, r.stdout.split()[:2], r.stderr), (code, [word, "adult-boundary"], ""))
 
 
 class AffectedTests(unittest.TestCase):

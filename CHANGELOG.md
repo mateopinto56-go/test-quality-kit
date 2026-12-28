@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0
+
+### Added
+
+`mutate-check` can be used as a step in GitHub Actions: see the README.
+
 ## v0.2.1
 
 ### Fixed

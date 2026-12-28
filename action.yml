@@ -1,0 +1,13 @@
+name: mutate-check
+description: Break your code on purpose, one listed change at a time, and fail if your tests do not notice.
+inputs:
+  config:
+    description: The JSON file that says how to run your tests and what to break
+    default: mutants.json
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MUTATE_CHECK_CONFIG: ${{ inputs.config }}
+      run: python3 "$GITHUB_ACTION_PATH/bin/mutate-check" -- "$MUTATE_CHECK_CONFIG"
