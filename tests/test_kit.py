@@ -299,6 +299,34 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_b.py"], ""))
         self.assertEqual(tool("affected-tests", "--root", "alias", self.d / "alias/requirements.txt", "--run", "--", "sh", "-c", "exit 1", cwd=self.d).returncode, 1)
 
+    def test_the_root_written_with_other_capitals_is_the_same_folder(self):
+        write(self.d, {"Proj/pkg/core.py": "x = 1\n", "Proj/tests/test_core.py": "import pkg.core\n"})
+        if not (self.d / "proj").exists(): self.skipTest("this disk tells capitals apart")
+        (self.d / "Proj/conftest.py").symlink_to("../shared.py"); (self.d / "shared.py").touch()
+        (self.d / "Proj/pkg/conftest.py").symlink_to("../../shared.py"); (self.d / "sub").symlink_to("proj/pkg")
+        for root, path in (("proj", self.d / "Proj/conftest.py"), ("Proj", self.d / "sub/conftest.py"), ("proj", self.d / "Proj/pkg/core.py"), ("Proj", self.d / "proj/pkg/core.py"), ("proj", "Proj/pkg/core.py")):
+            with self.subTest(root=root, path=path):
+                r = tool("affected-tests", "--root", root, path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["tests/test_core.py"], ""))
+
+    def test_since_with_the_root_written_with_other_capitals(self):
+        write(self.d, {"Sub/core.py": "x = 1\n", "Sub/test_core.py": "import core\n"})
+        if not (self.d / "sub").exists(): self.skipTest("this disk tells capitals apart")
+        git = lambda *a: subprocess.run(["git", "-C", str(self.d), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init"); git("add", "."); git("commit", "-m", "a"); write(self.d, {"Sub/core.py": "x = 2\n"})
+        r = tool("affected-tests", "--root", self.d / "sub", "--since", "HEAD")
+        self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_core.py"], ""))
+
+    def test_a_link_to_the_root_inside_it_is_a_file_of_the_root(self):
+        write(self.d, {"p/test_b.py": ""}); (self.d / "p/self").symlink_to(".")
+        r = tool("affected-tests", "--root", "p", "p/self", "--all-on", "self", cwd=self.d)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_b.py"]))
+
+    def test_a_deleted_file_of_a_folder_that_is_now_a_link_to_the_root(self):
+        write(self.d, {"p/test_m.py": "import old.m\n"}); (self.d / "p/old").symlink_to(".")
+        r = tool("affected-tests", "--root", "p", "old/m.py", cwd=self.d)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_m.py"]))
+
     def test_the_warning_for_settings_outside_the_root_says_what_is_not_selected(self):
         write(self.d, {"p/test_b.py": "", "notes.txt": ""})
         for name, told in (("requirements.txt", True), ("notes.txt", False)):
