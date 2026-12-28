@@ -443,7 +443,7 @@ class TreeBoundedRun(unittest.TestCase):
         with subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) as p:
             self.assertEqual(p.stdout.readline(), "ready\n")
             load("tree-bounded-run").kill_tree(p.pid)
-        self.assertFalse(running("sleep " + seconds))
+            self.assertFalse(running("sleep " + seconds))
 
     def test_poll_longer_than_the_time_limit_does_not_delay_it(self):
         r = self.run_tbr("--timeout", "1", "--poll", "6", "--", "sleep", "4.3143")
