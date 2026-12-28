@@ -3,7 +3,9 @@
 # Every check has its own folder, so four run at a time.
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
-work="$(cd "$(mktemp -d)" && pwd -P)"; export TMPDIR="$work/tmp"; mkdir "$TMPDIR" "$work/log"
+top="$(cd "$(mktemp -d)" && pwd -P)"; work="$top/work"; mkdir -p "$work/log" "$top/real"
+# A link, as the temporary folder of macOS is.
+ln -s real "$top/tmp"; export TMPDIR="$top/tmp"
 cp "$here"/*.blood "$work"/ && cd "$work" || exit 2
 blood test || exit 1
 blood build -o leaky-tests || exit 2
@@ -41,7 +43,7 @@ once='[ -e seen ] || { touch seen; sleep 343 >\/dev\/null 2>\&1 \& }; '
 second='s#sleep 342 >/dev/null 2>&1 & ##'
 check leaks 1 $'LEAK flaky.leaves a child\n  sleep 341' "$base"
 check clean 0 "left_running=0" "$(sed "s#$leak##" <<<"$base")"
-check already_ending 0 "left_running=0" "$(sed 's/sleep 34[12]/sleep 0.12/' <<<"$base")"
+check already_ending 0 "left_running=0" "$(sed 's/sleep 34[12]/sleep 0.9/' <<<"$base")"
 check only_once 1 "not seen again when tests ran alone" "$(sed "s#sleep 341 >/dev/null 2>&1 & #$once#" <<<"$base")"
 check failing_test 1 "FAILED executed=3" "$(sed "s#$leak##; s/exit 0/exit 3/" <<<"$base")"
 check does_not_compile 2 "refused=1" "broken("
