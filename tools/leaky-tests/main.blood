@@ -4,17 +4,17 @@ namespace leaky_tests
 const USAGE: str = """
     leaky-tests: run `blood test` and name every test that leaves a process running.
 
-      leaky-tests [--keep] [BLOOD TEST ARGS...]
+      leaky-tests [BLOOD TEST ARGS...]
 
-    The suite runs once. Only if a process is left behind, the tests that can start
-    processes run again, one at a time, to find which one did it. Processes left behind
-    are ended; --keep leaves them running.
+    Everything runs in a temporary copy of the project, which is removed at the end. The suite
+    runs once. Only if a process is left behind, the tests that can start processes run again,
+    one at a time, to find which one did it. Processes left behind are ended.
 
     Exit codes: 0 nothing left behind; 1 a test left a process, or a test failed;
     2 usage or setup error; otherwise the exit code of `blood test`.
     """
 
-pub struct Proc { pid: u64, parent: u64, group: u64, command: str }
+pub struct Proc { pid: u64, command: str }
 
 /// Takes the number at the start of `rest`. None when there is none.
 fn number(rest: str) -> Option<u64> {
@@ -27,58 +27,28 @@ fn after_number(rest: str) -> str {
     rest[at..rest.len()].trim().clone()
 }
 
-/// Rows of `ps -axo pid=,ppid=,pgid=,command=`. A row that cannot be read is skipped.
+/// Rows of `ps -axo pid=,command=`. A row that cannot be read is skipped.
 pub fn parse_ps(text: str) -> Vec<Proc> {
     let out: Vec<Proc> = []
     for line in text.lines() {
-        let a = line.trim().clone()
-        let b = after_number(a)
-        let c = after_number(b)
-        if number(a) is .Some(pid) { if number(b) is .Some(parent) { if number(c) is .Some(group) {
-            out.push(Proc { pid, parent, group, command: after_number(c) })
-        } } }
+        let row = line.trim().clone()
+        if number(row) is .Some(pid) { out.push(Proc { pid, command: after_number(row) }) }
     }
     out
 }
 
-/// Who adopts an orphan: process 1, or one above this one (a CI runner, for example).
-fn adopters(all: [Proc], me: u64) -> Set<u64> {
+pub fn within(folder: str, root: str) -> bool { folder == root || folder.starts_with("$root/") }
+
+/// The processes of `lsof -d cwd -Fpn` that work inside `root`: a line `p123`, then its folder in `n/path`.
+pub fn parse_lsof(text: str, root: str) -> Set<u64> {
     let out: Set<u64> = Set.new()
-    let _ = out.insert(1)
-    let at = me
-    for _ in 0..all.len() {
-        let up: u64 = 0
-        for p in all { if p.pid == at { up = p.parent } }
-        if up == 0 { return out }
-        let _ = out.insert(up)
-        at = up
+    let pid: u64 = 0
+    for line in text.lines() {
+        let rest = if line.len() > 1 { line[1..line.len()].clone() } else { continue }
+        if line.starts_with("p") { pid = std.num.parse_u64(rest) catch { _ => 0 } }
+        if line.starts_with("n") && within(rest, root) { let _ = out.insert(pid) }
     }
     out
-}
-
-/// New processes that outlived their test: their group leader has ended (`blood test` gives each
-/// test its own group), or they lead their own group and lost their parent.
-pub fn left_behind(before: [Proc], after: [Proc], me: u64) -> Vec<Proc> {
-    let old: Set<u64> = Set.new()
-    for p in before { let _ = old.insert(p.pid) }
-    let alive: Set<u64> = Set.new()
-    for p in after { let _ = alive.insert(p.pid) }
-    let takes = adopters(after, me)
-    let out: Vec<Proc> = []
-    for p in after {
-        // Blood keeps its own test worker alive between runs.
-        if old.contains(p.pid) || p.command.contains(" --internal-") { continue }
-        let orphan = takes.contains(p.parent)
-        // Its parent was here before the tests and is not above us: it belongs to somebody else.
-        if !orphan && old.contains(p.parent) { continue }
-        if !alive.contains(p.group) || (orphan && p.group == p.pid) { out.push(p.clone()) }
-    }
-    out
-}
-
-fn still_there(p: Proc, now: [Proc]) -> bool {
-    for q in now { if q.pid == p.pid && q.group == p.group { return true } }
-    false
 }
 
 struct Suite { can_spawn: Vec<str>, trouble: Vec<str>, counts: str }
@@ -109,52 +79,61 @@ fn read_suite(json: str) -> Suite fails { std.json.Bad, NotFound } {
     s
 }
 
-fn processes() -> Vec<Proc> needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
-    let cmd = std.sys.command("ps")
-    std.sys.arg(mut cmd, "-axo")
-    std.sys.arg(mut cmd, "pid=,ppid=,pgid=,command=")
-    parse_ps(std.sys.Process.run(cmd)?.stdout)
-}
-
-/// The working folder of a process, or "" when it has ended or is not ours to read.
-fn folder_of(pid: u64) -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+/// The processes working inside `root`. This tool made that folder a moment ago, so nobody else works there.
+fn inside(root: str) -> Vec<Proc> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    let there: Set<u64> = Set.new()
     if std.sys.Fs.exists("/proc/self/cwd")? {
-        return std.sys.Fs.read_link("/proc/$pid/cwd") catch { _ => "" }
+        for e in std.sys.Fs.list("/proc")? {
+            let pid = std.num.parse_u64(e.name) catch { _ => continue }
+            // It may have ended, or belong to another user.
+            let folder = std.sys.Fs.read_link("/proc/$pid/cwd") catch { _ => continue }
+            if within(folder, root) { let _ = there.insert(pid) }
+        }
+    } else {
+        let lsof = std.sys.command("/usr/sbin/lsof")
+        for a in ["-w", "-d", "cwd", "-Fpn"] { std.sys.arg(mut lsof, a) }
+        there = parse_lsof(std.sys.Process.run_status(lsof)?.stdout, root)
     }
-    let cmd = std.sys.command("/usr/sbin/lsof")
-    for a in ["-a", "-d", "cwd", "-p", "$pid", "-Fn"] { std.sys.arg(mut cmd, a) }
-    let out = std.sys.Process.run_status(cmd)?
-    for line in out.stdout.lines() {
-        if line.starts_with("n") { return line[1..line.len()].clone() }
+    let out: Vec<Proc> = []
+    if there.is_empty() { return out }
+    let ps = std.sys.command("ps")
+    for a in ["-axo", "pid=,command="] { std.sys.arg(mut ps, a) }
+    for p in parse_ps(std.sys.Process.run(ps)?.stdout) {
+        // Blood keeps its own test worker alive between runs.
+        if there.contains(p.pid) && !p.command.contains(" --internal-") { out.push(p.clone()) }
     }
-    ""
+    out
 }
 
 struct Run { out: std.sys.Output, left: Vec<Proc> }
 
-fn run_tests(args: [str], root: str) -> Run needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero } {
-    let before = processes()?
+/// Runs `blood test` in `folder`, ends every process it left inside `root`, and says which they were.
+fn run_tests(args: [str], folder: str, root: str) -> Run needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command("blood")
-    std.sys.arg(mut cmd, "test")
-    std.sys.arg(mut cmd, "--json")
+    cmd.cwd = folder.clone()
+    for a in ["test", "--json"] { std.sys.arg(mut cmd, a) }
     for a in args { std.sys.arg(mut cmd, a) }
     let out = std.sys.Process.run_status(cmd)?
     let left: Vec<Proc> = []
-    let suspects = left_behind(before, processes()?, std.sys.Process.pid().to_u64())
-    if suspects.is_empty() { return Run { out, left } }
+    let first = inside(root)?
+    if first.is_empty() { return Run { out, left } }
     // A second look a moment later, so a process that was already ending is not blamed.
     std.sys.Clock.sleep(std.time.seconds(1))
-    let now = processes()?
-    for p in suspects {
-        if !still_there(p, now) { continue }
-        let at = folder_of(p.pid)?
-        if at == root || at.starts_with("$root/") { left.push(p.clone()) }
+    for p in inside(root)? {
+        std.sys.Process.kill(p.pid, 9) catch { _ => {} }
+        for q in first { if q.pid == p.pid { left.push(p.clone()) } }
     }
     Run { out, left }
 }
 
-fn end_all(left: [Proc]) needs { std.sys.Process } {
-    for p in left { std.sys.Process.kill(p.pid, 9) catch { _ => {} } }
+/// The folder to copy: the workspace around `here`, or `here` itself.
+fn top_of(here: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let top = here.clone()
+    let at = here.clone()
+    loop {
+        if std.sys.Fs.exists(std.path.join(at, "workspace.blood"))? { top = at.clone() }
+        at = std.path.parent(at) catch { _ => return top }
+    }
 }
 
 /// The program of a command line. Its arguments may change from run to run (a free port).
@@ -178,13 +157,11 @@ fn code_of(e: std.sys.Exit) -> u8 {
     match e { .Code(c) => c, _ => 1 }
 }
 
-fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero } {
-    let root = std.path.resolve(".")?
-    let first = run_tests(args, root)?
+fn work(args: [str], folder: str, root: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero } {
+    let first = run_tests(args, folder, root)?
     let suite = read_suite(first.out.stdout) catch { _ => {
         std.sys.Stdio.eprintln("${first.out.stdout}${first.out.stderr}")
         for p in first.left { std.sys.Stdio.eprintln("left running: ${p.command}") }
-        if !keep { end_all(first.left) }
         return 2
     } }
     let code = code_of(first.out.status)
@@ -194,11 +171,9 @@ fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.Io
         std.sys.Stdio.write_out(std.bytes.of_str("$word ${suite.counts}can_start_processes=${suite.can_spawn.len()} left_running=0\n"))?
         return code
     }
-    if !keep { end_all(first.left) }
     let named: Vec<str> = []
     for name in suite.can_spawn {
-        let one = run_tests(["-k", name.clone(), "--exact"], root)?
-        end_all(one.left)
+        let one = run_tests(["-k", name.clone(), "--exact"], folder, root)?
         // `--exact` also runs a test whose longer name ends the same way.
         let ran = read_suite(one.out.stdout) catch { _ => Suite { can_spawn: [], trouble: [], counts: "" } }
         let who = if ran.can_spawn.len() > 1 { std.text.join(ran.can_spawn, " or ") } else { name.clone() }
@@ -216,35 +191,49 @@ fn work(args: [str], keep: bool) -> u8 needs { std.sys.Host } fails { std.sys.Io
     1
 }
 
+fn copy_and_work(args: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero } {
+    let here = std.sys.Fs.resolve(".")?
+    let top = top_of(here)?
+    let made = std.r#test.TempDir.with_prefix("leaky-tests")?
+    let root = made.path()
+    let copy = std.path.join(root, "copy")
+    let cp = std.sys.command("cp")
+    for a in ["-R", top.clone(), copy.clone()] { std.sys.arg(mut cp, a) }
+    let code = try {
+        let _ = std.sys.Process.run(cp)?
+        work(args, "$copy${here[top.len()..here.len()]}", root)?
+    } catch { _ => {
+        std.sys.Stdio.eprintln("error: could not copy the project, or run `blood test`, `ps` or `lsof`")
+        2
+    } }
+    made.close()?
+    code
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let keep = args.len() > 0 && args[0] == "--keep"
         if args.contains("--help") || args.contains("-h") {
             std.sys.Stdio.eprintln(USAGE)
             return 0
         }
-        let from: u64 = if keep { 1 } else { 0 }
-        work(args[from..args.len()], keep) catch { _ => {
-            std.sys.Stdio.eprintln("error: could not run `blood test`, `ps` or `lsof`")
+        copy_and_work(args) catch { _ => {
+            std.sys.Stdio.eprintln("error: could not make or remove the temporary copy")
             2
         } }
     }
 }
 
 test "reads ps rows" {
-    let p = parse_ps("  12 1  9 sleep 41 5\nbroken\n 7 1 7 sh\n")
+    let p = parse_ps("  12 sleep 41 5\nbroken\n 7 sh\n")
     assert p.len() == 2
-    assert p[0].pid == 12 && p[0].parent == 1 && p[0].group == 9
-    assert p[0].command == "sleep 41 5"
+    assert p[0].pid == 12 && p[0].command == "sleep 41 5"
 }
 
-test "an orphan is left behind, a process of another terminal is not" {
-    let before = parse_ps("5 1 5 shell\n8 5 8 leaky-tests\n9 1 9 other shell\n6 1 4 old orphan\n")
-    let after = parse_ps("5 1 5 shell\n8 5 8 leaky-tests\n9 1 9 other shell\n6 1 4 old orphan\n22 1 19 leaked\n23 1 23 own group\n24 9 30 other pipeline\n25 1 25 blood --internal-arm64-test-worker\n")
-    let left = left_behind(before, after, 8)
-    assert left.len() == 2
-    assert left[0].pid == 22 && left[1].pid == 23
+test "only a process working inside the copy counts" {
+    let s = parse_lsof("p12\nfcwd\nn/tmp/copy\np13\nfcwd\nn/tmp/copy/sub\np14\nfcwd\nn/tmp/copy-of-mine\np15\nfcwd\nn/tmp\nnot a row\n", "/tmp/copy")
+    assert s.len() == 2
+    assert s.contains(12) && s.contains(13)
 }
 
 test "reads the counts, who can start processes and what failed" {
@@ -254,13 +243,6 @@ test "reads the counts, who can start processes and what failed" {
     assert s.counts == "executed=2 passed=1 failed=1 refused=0 "
     assert s.can_spawn.len() == 1 && s.can_spawn[0] == "a.spawns"
     assert s.trouble.len() == 1 && s.trouble[0] == "a.spawns: boom"
-}
-
-test "a process that ended or changed group is not blamed" {
-    let p = parse_ps("22 1 19 leaked\n")
-    assert still_there(p[0], parse_ps("5 1 5 shell\n22 1 19 leaked\n"))
-    assert !still_there(p[0], parse_ps("5 1 5 shell\n"))
-    assert !still_there(p[0], parse_ps("22 1 22 other\n"))
 }
 
 test "a free port in the command does not make another leak" {
