@@ -20,9 +20,9 @@ LEAKY executed=3 passed=3 failed=0 refused=0 can_start_processes=3 left_running=
 
 **What it misses:** a process that works outside the copy, in `/`, in another temporary folder or in your real project, because it was started there or because it moved, as many daemons do; one that starts another and ends, over and over, faster than the list of processes can be read; and a command with ` --internal-` in it, which is how Blood starts its own workers.
 
-**If you stop it** with Ctrl-C, the copy stays in your temporary folder, in `.leaky-tests.…`, and a process that a test left there keeps running.
+**If you stop it** with Ctrl-C, the copy stays in your temporary folder, in `.leaky-tests.…`, and a process that a test left there can keep running.
 
-**What the copy costs:** Blood builds again in every new folder, so each run takes as long as the first `blood test` after a clone, and more when something is left running, because it repeats tests. Each run also leaves about 100 MB in Blood's cache, `~/.cache/blood`; `blood cache prune --max-gb 1` brings it down to 1 GB. In a workspace, all of it is copied. A test that uses an absolute path to your project works on the original, not on the copy, and can change it. A relative path that leaves the project or workspace is not found.
+**What the copy costs:** Blood builds again in every new folder, so each run takes as long as the first `blood test` after a clone, and more when something is left running, because it repeats tests. Each run also leaves about 100 MB for a small project in Blood's cache, `~/.cache/blood`; `blood cache prune --max-gb 1` brings it down to 1 GB. In a workspace, all of it is copied. A test that uses an absolute path to your project works on the original, not on the copy, and can change it. A relative path that leaves the project or workspace is not found.
 
 **Version:** written for and tested with Blood 0.0.24. Blood is pre-alpha and changes without keeping compatibility, so a newer version may break this tool.
 

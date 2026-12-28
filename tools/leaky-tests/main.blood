@@ -87,7 +87,7 @@ fn inside(root: str) -> Vec<Proc> needs { std.sys.Process, std.sys.Fs } fails { 
     for _ in 0..5 {
         let there = pids_inside(root)?
         out = []
-        // The list of folders takes a while too, and misses both if one ends and starts another meanwhile: nobody, only twice in a row.
+        // The list of folders takes a while too, and misses both if one ends and starts another meanwhile: nobody, only twice in a row, or once in the last look.
         if there.is_empty() {
             if nobody { break }
             nobody = true
@@ -120,7 +120,7 @@ fn pids_inside(root: str) -> Set<u64> needs { std.sys.Process, std.sys.Fs } fail
     } else {
         let lsof = std.sys.command("/usr/sbin/lsof")
         for a in ["-w", "-d", "cwd", "-Fpn"] { std.sys.arg(mut lsof, a) }
-        there = parse_lsof(std.sys.Process.run_status(lsof)?.stdout, root)
+        there = parse_lsof(std.sys.Process.run(lsof)?.stdout, root)
     }
     there
 }
