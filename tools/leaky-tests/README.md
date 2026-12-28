@@ -2,7 +2,7 @@
 
 Names the test that left a process running. For [Blood](https://github.com/anomalyco/blood) packages.
 
-A test starts a server and forgets to stop it. The test passes, the process stays, and some later test fails because the port is taken. `blood test` 0.0.24 says nothing about it:
+A test starts a server and forgets to stop it. The test passes, the process stays, and some later test fails because the port is taken. `blood test` 0.0.26 says nothing about it:
 
 ```text
 $ blood test
@@ -22,9 +22,9 @@ LEAKY executed=3 passed=3 failed=0 refused=0 can_start_processes=3 left_running=
 
 **If you stop it** with Ctrl-C, the copy stays in your temporary folder, in `.leaky-tests.…`, and a process that a test left there can keep running.
 
-**What the copy costs:** Blood builds again in every new folder, so each run takes as long as the first `blood test` after a clone, and more when something is left running, because it repeats tests. Each run also leaves about 100 MB for a small project in Blood's cache, `~/.cache/blood`; `blood cache prune --max-gb 1` brings it down to 1 GB. In a workspace, all of it is copied. A test that uses an absolute path to your project works on the original, not on the copy, and can change it. A relative path that leaves the project or workspace is not found.
+**What the copy costs:** Blood builds again in every new folder, so each run takes as long as the first `blood test` after a clone, and more when something is left running, because it repeats tests. Each run also leaves about 15 MB for a small project in Blood's cache, `~/.cache/blood`, and about 30 MB when something is left running; `blood cache prune --max-gb 1` brings it down to 1 GB. In a workspace, all of it is copied. A test that uses an absolute path to your project works on the original, not on the copy, and can change it. A relative path that leaves the project or workspace is not found.
 
-**Version:** written for and tested with Blood 0.0.24. Blood is pre-alpha and changes without keeping compatibility, so a newer version may break this tool.
+**Version:** tested with Blood 0.0.26. Blood is pre-alpha and changes without keeping compatibility, so a newer version may break this tool.
 
 ## Use
 

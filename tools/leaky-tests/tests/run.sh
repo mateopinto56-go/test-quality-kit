@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unit tests, then the built tool on copies of example/. Needs `blood` 0.0.24 on PATH.
+# Unit tests, then the built tool on copies of example/. Needs `blood` 0.0.26 on PATH.
 # Every check has its own folder, so four run at a time.
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
