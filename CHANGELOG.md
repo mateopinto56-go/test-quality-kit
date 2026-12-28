@@ -6,6 +6,10 @@
 
 `mutate-check` can be used as a step in GitHub Actions: see the README.
 
+### Fixed
+
+If the first run, without changes, goes past the time limit, `mutate-check` now says so and tells you to set a higher `timeout`. Before, it told you to fix the tests. The exit code is still 2.
+
 ## v0.2.1
 
 ### Fixed

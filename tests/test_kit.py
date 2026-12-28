@@ -210,6 +210,16 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_a_baseline_past_the_limit_says_so(self):
+        d = self.project(self.GOOD)
+        for command, word in (("exec sleep 30.3148", '"timeout"'), ("exit 1", "fix the tests")):
+            with self.subTest(command=command):
+                cfg = json.loads((d / "m.json").read_text()); cfg.update(command=command, timeout=0.5)
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn(word, r.stderr)
+                self.assertEqual("0.5 seconds" in r.stderr, word == '"timeout"')
+
     def test_bad_timeout_is_a_config_error_and_nothing_runs(self):
         d = self.project(self.GOOD)
         cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "touch ran"

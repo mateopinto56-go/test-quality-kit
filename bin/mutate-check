@@ -86,7 +86,11 @@ def main(argv=None):
     try:  # in a copy, as the mutants: what is missing there would kill them all
         work = os.path.join(tmp, "p")
         shutil.copytree(base, work, ignore=IGNORE, ignore_dangling_symlinks=True)
-        if run_command(command, work, timeout) != 0:
+        rc = run_command(command, work, timeout)
+        if rc == 124 and timeout is not None:
+            print("error: the baseline did not end in %s seconds (or ended with exit code 124): set a higher \"timeout\" in the config" % timeout, file=sys.stderr)
+            return 2
+        if rc != 0:
             print("error: the baseline fails; fix the tests before mutating (they run in a copy: .git, node_modules, .venv and venv are not copied)", file=sys.stderr)
             return 2
     finally:
