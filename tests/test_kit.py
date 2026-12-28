@@ -212,13 +212,29 @@ class MutateCheck(unittest.TestCase):
 
     def test_a_baseline_past_the_limit_says_so(self):
         d = self.project(self.GOOD)
-        for command, word in (("exec sleep 30.3148", '"timeout"'), ("exit 1", "fix the tests")):
+        for command, word in (("exec sleep 30.3148", '"timeout"'), ("exit 1", "fix the tests"), ("exit 124", "fix the tests")):
             with self.subTest(command=command):
                 cfg = json.loads((d / "m.json").read_text()); cfg.update(command=command, timeout=0.5)
                 (d / "m.json").write_text(json.dumps(cfg))
                 r = tool("mutate-check", d / "m.json")
                 self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn(word, r.stderr)
                 self.assertEqual("0.5 seconds" in r.stderr, word == '"timeout"')
+
+    def test_a_command_that_only_passes_once_is_not_all_killed(self):
+        d = self.project(self.GOOD)
+        for command in ("mkdir '%s'" % (d / "once"), "mkdir '%s' || exec sleep 30.3149" % (d / "slow")):
+            with self.subTest(command=command):
+                cfg = json.loads((d / "m.json").read_text()); cfg.update(command=command, timeout=2)
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn("passed the first time and not the last", r.stderr)
+
+    def test_a_change_past_the_limit_has_the_code_124(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg.update(command="grep -q 'a + b' src/calc.py || exec sleep 30.3150", timeout=1); del cfg["mutants"][1]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json", "--json")
+        self.assertEqual((r.returncode, [(m["status"], m["exit"]) for m in json.loads(r.stdout)["results"]]), (0, [("killed", 124)]))
 
     def test_bad_timeout_is_a_config_error_and_nothing_runs(self):
         d = self.project(self.GOOD)
@@ -298,6 +314,15 @@ class AffectedTests(unittest.TestCase):
                 r = tool("affected-tests", "--root", "alias", path, cwd=self.d)
                 self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_b.py"], ""))
         self.assertEqual(tool("affected-tests", "--root", "alias", self.d / "alias/requirements.txt", "--run", "--", "sh", "-c", "exit 1", cwd=self.d).returncode, 1)
+
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_a_linked_folder_inside_a_linked_root(self):
+        write(self.d, {"p/pkg/core.py": "x = 1\n", "p/test_core.py": "import pkg.core\n"})
+        (self.d / "p/lib").symlink_to("pkg"); (self.d / "alias").symlink_to("p")
+        for path in ("alias/lib/core.py", self.d / "alias/lib/core.py", "alias/pkg/core.py", "p/pkg/core.py"):
+            with self.subTest(path=path):
+                r = tool("affected-tests", "--root", "alias", path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_core.py"], ""))
 
     def test_the_root_written_with_other_capitals_is_the_same_folder(self):
         write(self.d, {"Proj/pkg/core.py": "x = 1\n", "Proj/tests/test_core.py": "import pkg.core\n"})

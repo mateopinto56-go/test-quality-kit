@@ -10,7 +10,7 @@ CONFIG.json:
    "mutants": [{"name": "flip-plus", "file": "src/calc.py", "find": "a + b", "replace": "a - b", "all": false}]}
 
 Each mutant is applied to a COPY of the project (your files are never touched). The baseline must pass first,
-also in a copy. The copies leave out .git, node_modules, .venv, venv and the caches of Python.
+also in a copy, and once more at the end if a mutant was killed. The copies leave out .git, node_modules, .venv, venv and the caches of Python.
 A mutant is KILLED when the command fails (the tests noticed the change) and SURVIVES when it still passes
 (the tests do not protect that rule). A mutant whose "find" text does not exist is an error. "file" must be relative and stay inside the project\n(absolute paths and ".." are a configuration error, exit 2). The command runs with shell=True; after each run,
 whatever is still running in its process group is killed.
@@ -23,12 +23,12 @@ IGNORE = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", 
 
 
 def run_command(cmd, cwd, timeout):
-    """Run the command through the shell in its own process group, and leave nothing of that group running."""
+    """Exit code of the command (None: past the limit), run in its own process group. Nothing of that group is left running."""
     p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         return p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        return 124
+        return None
     finally:  # also when all went well: a server left running would answer the next run from this copy
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -38,6 +38,18 @@ def run_command(cmd, cwd, timeout):
             p.wait(timeout=5)  # a Ctrl-C at the wrong moment leaves the lock of Popen taken: never wait here without a limit
         except subprocess.TimeoutExpired:
             pass
+
+
+def run_unchanged(command, base, timeout, keep):
+    """Exit code of the command in a copy of the project without changes (None: past the limit)."""
+    tmp = tempfile.mkdtemp(prefix="mutate-")
+    try:  # in a copy, as the mutants: what is missing there would kill them all
+        work = os.path.join(tmp, "p")
+        shutil.copytree(base, work, ignore=IGNORE, ignore_dangling_symlinks=True)
+        return run_command(command, work, timeout)
+    finally:
+        if not keep:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def inside(work, rel):
@@ -82,20 +94,13 @@ def main(argv=None):
     if timeout is not None and (type(timeout) not in (int, float) or not timeout > 0):  # NaN is never > 0
         print("error: bad config: timeout must be a number of seconds above 0, without quotes, or null for no limit (got %s)" % json.dumps(timeout), file=sys.stderr)
         return 2
-    tmp = tempfile.mkdtemp(prefix="mutate-")
-    try:  # in a copy, as the mutants: what is missing there would kill them all
-        work = os.path.join(tmp, "p")
-        shutil.copytree(base, work, ignore=IGNORE, ignore_dangling_symlinks=True)
-        rc = run_command(command, work, timeout)
-        if rc == 124 and timeout is not None:
-            print("error: the baseline did not end in %s seconds (or ended with exit code 124): set a higher \"timeout\" in the config" % timeout, file=sys.stderr)
-            return 2
-        if rc != 0:
-            print("error: the baseline fails; fix the tests before mutating (they run in a copy: .git, node_modules, .venv and venv are not copied)", file=sys.stderr)
-            return 2
-    finally:
-        if not a.keep:
-            shutil.rmtree(tmp, ignore_errors=True)
+    rc = run_unchanged(command, base, timeout, a.keep)
+    if rc is None:
+        print("error: the baseline did not end in %s seconds: set a higher \"timeout\" in the config" % timeout, file=sys.stderr)
+        return 2
+    if rc != 0:
+        print("error: the baseline fails; fix the tests before mutating (they run in a copy: .git, node_modules, .venv and venv are not copied)", file=sys.stderr)
+        return 2
     for m in selected:
         if inside(base, m.get("file")) is None:
             print("error: bad config: mutant %r: file must be a relative path inside the project (no absolute path, no ..)" % m.get("name"), file=sys.stderr)
@@ -123,10 +128,13 @@ def main(argv=None):
             with open(target, "w") as fh:
                 fh.write(new)
             rc = run_command(command, work, timeout)
-            results.append({"name": m["name"], "status": "killed" if rc != 0 else "survived", "exit": rc})
+            results.append({"name": m["name"], "status": "killed" if rc != 0 else "survived", "exit": 124 if rc is None else rc})
         finally:
             if not a.keep:
                 shutil.rmtree(tmp, ignore_errors=True)
+    if not setup_error and any(r["status"] == "killed" for r in results) and run_unchanged(command, base, timeout, a.keep) != 0:
+        print("error: without changes, the command passed the first time and not the last: no KILLED can be trusted. Make it give the same result every time (does it leave a file, a database or a server outside the project?)", file=sys.stderr)
+        return 2
     survivors = [r for r in results if r["status"] == "survived"]
     if a.json:
         print(json.dumps({"results": results, "survivors": len(survivors)}, indent=2))

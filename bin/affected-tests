@@ -157,11 +157,10 @@ def main(argv=None):
             if not os.path.lexists(path) and os.path.lexists(name):
                 path = name
             candidate = Path(os.path.abspath(path))
-            top = same_folder(candidate, root)
-            if not top:
+            if Path(root) not in (candidate, *candidate.parents):
                 inside = Path(os.path.realpath(candidate.parent), candidate.name)  # do not follow the file itself: a link in --root is in --root
                 candidate = inside if same_folder(inside.parent, root) else Path(os.path.realpath(candidate))
-                top = same_folder(candidate, root)
+            top = same_folder(candidate, root)
             try:
                 changed.append(str(candidate.relative_to(top or root)))
             except ValueError:
