@@ -43,7 +43,18 @@ once='[ -e seen ] || { touch seen; sleep 343 >\/dev\/null 2>\&1 \& }; '
 second='s#sleep 342 >/dev/null 2>&1 & ##'
 check leaks 1 $'LEAK flaky.leaves a child\n  sleep 341' "$base"
 check clean 0 "left_running=0" "$(sed "s#$leak##" <<<"$base")"
-check already_ending 0 "left_running=0" "$(sed 's/sleep 34[12]/sleep 0.9/' <<<"$base")"
+# A process that is there in the first look and gone before the second: it ends 0.7 seconds after `ps` was first asked.
+late="$work/late"; mkdir "$late"
+cat > "$late/blood" <<EOF
+#!/bin/sh
+"$(command -v blood)" "\$@"; code=\$?
+(while [ ! -e "$late/looked" ]; do sleep 0.05; done; sleep 0.7) >/dev/null 2>&1 &
+exit \$code
+EOF
+printf '#!/bin/sh\n"%s" "$@"; touch "%s/looked"\n' "$(command -v ps)" "$late" > "$late/ps"; chmod +x "$late/blood" "$late/ps"
+PATH="$late:$PATH" check already_ending 0 "left_running=0" "$(sed "s#$leak##" <<<"$base")"
+# A script that ends and leaves another process, with another number, between the two looks.
+for s in 0.8 1.3; do check "new_number_$s" 1 "LEAKY" "$(sed "s#sleep 341 >#(sleep $s; sleep 344 \&) >#; $second" <<<"$base")"; done
 check only_once 1 "not seen again when tests ran alone" "$(sed "s#sleep 341 >/dev/null 2>&1 & #$once#" <<<"$base")"
 check failing_test 1 "FAILED executed=3" "$(sed "s#$leak##; s/exit 0/exit 3/" <<<"$base")"
 check does_not_compile 2 "refused=1" "broken("
@@ -67,4 +78,4 @@ wait
   if ls -d "$TMPDIR"/.leaky-tests.* > /dev/null 2>&1; then echo "FAIL a copy is still there"; else echo "ok   no copy left"; fi
 } > "$work/log/z_after"
 cat "$work"/log/*
-[ "$(cat "$work"/log/* | grep -c '^ok   ')" = 14 ] && ! grep -q '^FAIL' "$work"/log/*
+[ "$(cat "$work"/log/* | grep -c '^ok   ')" = 16 ] && ! grep -q '^FAIL' "$work"/log/*

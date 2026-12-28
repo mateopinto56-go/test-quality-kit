@@ -18,9 +18,11 @@ LEAKY executed=3 passed=3 failed=0 refused=0 can_start_processes=3 left_running=
 
 **It works in a copy.** It copies the project to a temporary folder, runs the tests there and removes it at the end. It ends only processes working inside that copy, with SIGKILL, so your terminals, editors and servers in the project folder are left alone.
 
-**What it misses:** a process that changes to a folder outside the project, as many daemons do.
+**What it misses:** a process that works outside the copy, in `/`, in another temporary folder or in your real project, because it was started there or because it moved, as many daemons do; and a command with ` --internal-` in it, which is how Blood starts its own workers.
 
-**What the copy costs:** Blood builds again in every new folder, so each run takes as long as the first `blood test` after a clone. In a workspace, all of it is copied. A test that needs an absolute path inside your project, or a file outside the project or workspace, will not find it.
+**If you stop it** with Ctrl-C, the copy stays in your temporary folder, in `.leaky-tests.…`, and a process that a test left there keeps running.
+
+**What the copy costs:** Blood builds again in every new folder, so each run takes as long as the first `blood test` after a clone, and more when something is left running, because it repeats tests. Each run also leaves about 100 MB in Blood's cache, `~/.cache/blood`; `blood cache prune --max-gb 1` brings it down to 1 GB. In a workspace, all of it is copied. A test that uses an absolute path to your project works on the original, not on the copy, and can change it. A relative path that leaves the project or workspace is not found.
 
 **Version:** written for and tested with Blood 0.0.24. Blood is pre-alpha and changes without keeping compatibility, so a newer version may break this tool.
 
@@ -40,7 +42,7 @@ The repeated runs do not use your extra arguments. A leak that needs `--release`
 
 1. It copies the project and runs the suite once. A process still working inside the copy afterwards was left by a test.
 2. If there is none, that is all.
-3. If there is one, it looks again a second later and ends what is still there. Then it repeats only the tests that can start a process, one at a time, and names the ones that do it again.
+3. If there is one, it looks again a second later and ends what is still there. Ending one can let another start, so it looks until nobody is left, five times at most. Then it repeats only the tests that can start a process, one at a time, and names the ones that do it again.
 
 ## Tests
 
