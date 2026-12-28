@@ -82,21 +82,28 @@ fn read_suite(json: str) -> Suite fails { std.json.Bad, NotFound } {
 /// The processes working inside `root`. This tool made that folder a moment ago, so nobody else works there.
 fn inside(root: str) -> Vec<Proc> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
     let out: Vec<Proc> = []
+    let nobody = false
     // Folders and commands come from two lists. If a process ended in between, it may have started another: look again.
     for _ in 0..5 {
         let there = pids_inside(root)?
         out = []
-        if there.is_empty() { break }
+        // The list of folders takes a while too, and misses both if one ends and starts another meanwhile: nobody, only twice in a row.
+        if there.is_empty() {
+            if nobody { break }
+            nobody = true
+            continue
+        }
+        nobody = false
         let ps = std.sys.command("ps")
         for a in ["-axo", "pid=,command="] { std.sys.arg(mut ps, a) }
-        let found = 0
+        let found: Set<u64> = Set.new()
         for p in parse_ps(std.sys.Process.run(ps)?.stdout) {
             if !there.contains(p.pid) { continue }
-            found += 1
+            let _ = found.insert(p.pid)
             // Blood keeps its own test worker alive between runs.
             if !p.command.contains(" --internal-") { out.push(p.clone()) }
         }
-        if found == there.len() { break }
+        if found.len() == there.len() { break }
     }
     out
 }

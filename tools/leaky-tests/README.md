@@ -18,7 +18,7 @@ LEAKY executed=3 passed=3 failed=0 refused=0 can_start_processes=3 left_running=
 
 **It works in a copy.** It copies the project to a temporary folder, runs the tests there and removes it at the end. It ends only processes working inside that copy, with SIGKILL, so your terminals, editors and servers in the project folder are left alone.
 
-**What it misses:** a process that works outside the copy, in `/`, in another temporary folder or in your real project, because it was started there or because it moved, as many daemons do; and a command with ` --internal-` in it, which is how Blood starts its own workers.
+**What it misses:** a process that works outside the copy, in `/`, in another temporary folder or in your real project, because it was started there or because it moved, as many daemons do; one that starts another and ends, over and over, faster than the list of processes can be read; and a command with ` --internal-` in it, which is how Blood starts its own workers.
 
 **If you stop it** with Ctrl-C, the copy stays in your temporary folder, in `.leaky-tests.…`, and a process that a test left there keeps running.
 
