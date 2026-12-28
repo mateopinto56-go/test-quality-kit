@@ -11,6 +11,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | `bin/tree-bounded-run` | Ejecuta un comando con tope de memoria sobre **todo su árbol de procesos**, límite de tiempo y salida acotada; la salida completa va a un registro. |
 | `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y los últimos 4000 caracteres de su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
 | [`tools/leaky-tests`](tools/leaky-tests) | Para paquetes de [Blood](https://github.com/anomalyco/blood): dice qué prueba dejó un proceso encendido. Escrita en Blood, se compila aparte de las cuatro de Python. |
+| [`tools/lint-allow`](tools/lint-allow) | Para paquetes de [Blood](https://github.com/anomalyco/blood): permite un aviso de `blood lint` en un solo sitio y con su motivo, y avisa de los permisos que ya no tapan nada. Escrita en Blood. |
 
 > **Problema conocido (todas las versiones desde la v0.1.0):** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, pierdes lo que tenía. Por ejemplo, `tree-bounded-run --log datos.txt -- sort datos.txt` deja `datos.txt` vacío y sale con 0. Para evitarlo, pon en `--log` el nombre de un archivo nuevo, o no uses `--log`: el registro va entonces a un archivo temporal nuevo.
 

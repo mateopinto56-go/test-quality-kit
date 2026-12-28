@@ -22,3 +22,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash tools/leaky-tests/tests/get-blood.sh "$RUNNER_TEMP/blood"
       - run: PATH="$RUNNER_TEMP/blood:$PATH" bash tools/leaky-tests/tests/run.sh
+      - run: PATH="$RUNNER_TEMP/blood:$PATH" bash tools/lint-allow/tests/run.sh
