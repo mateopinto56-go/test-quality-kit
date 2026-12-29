@@ -1,5 +1,5 @@
 import sys; sys.dont_write_bytecode = True
-import importlib.machinery, importlib.util, json, os, re, signal, socket, subprocess, tempfile, textwrap, time, unittest
+import importlib.machinery, importlib.util, json, os, re, shutil, signal, socket, subprocess, tempfile, textwrap, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -32,6 +32,15 @@ def running(text):
             return True
         time.sleep(0.1)
     return False
+
+
+def setUpModule():
+    """Every temporary folder of the tests, and of the tools they run, goes inside one that is deleted at the end."""
+    tempfile.tempdir = os.environ["TMPDIR"] = tempfile.mkdtemp(prefix="tqk-")
+
+
+def tearDownModule():  # not addModuleCleanup: Python 3.9 only runs those when this function exists
+    shutil.rmtree(tempfile.tempdir, ignore_errors=True)
 
 
 class MutateCheck(unittest.TestCase):
