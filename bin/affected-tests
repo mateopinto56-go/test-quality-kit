@@ -12,7 +12,7 @@ Test files are test_*.py and *_test.py. Source roots tried: the root and root/sr
 Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning,
 even if they match --all-on. --since does look at the whole repository: there, a tracked file that changed and matches --all-on selects ALL
 tests wherever it is.
-Limits: dynamic imports (importlib, __import__ with variables), a pytest_plugins that is not written as text, plugins and data files are invisible to a static graph.
+Limits: dynamic imports (importlib, __import__ with variables), a pytest_plugins that is not written as text with = or += (a variable, .append or .extend), plugins and data files are invisible to a static graph.
 Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected exits 0 and prints nothing (with --run, "no affected tests").
 """
 import argparse, ast, fnmatch, os, subprocess, sys
