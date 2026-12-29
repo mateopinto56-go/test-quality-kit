@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+[`tools/lint-allow`](tools/lint-allow), for [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything.
+
 ### Fixed
 
 `affected-tests` selected no test, gave no warning and exited with 0 in three cases. Now it selects them:
