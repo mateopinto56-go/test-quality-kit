@@ -183,6 +183,15 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(tool("mutate-check", d / "m.json").returncode, 2)
         self.assertEqual(outside.read_text(), "keep me\n")
 
+    def test_path_that_is_inside_the_project_but_outside_the_copy_is_refused(self):
+        d = self.project(self.GOOD)
+        (d / "src" / "a" / "b").mkdir(parents=True); os.symlink("src/a/b", d / "link")  # in the copy, link is a real folder
+        cfg = json.loads((d / "m.json").read_text())
+        cfg["mutants"] = [{"name": "evil", "file": "link/../../calc.py", "find": "a + b", "replace": "a - b"}]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr); self.assertIn("escapes the project", r.stdout)
+
     def test_timeout_kills_process_group_and_temp_copy_is_removed(self):
         import glob
         before = set(glob.glob(tempfile.gettempdir() + "/mutate-*"))
@@ -312,6 +321,10 @@ class AffectedTests(unittest.TestCase):
     def test_requirements_change_selects_all(self):
         self.assertEqual(len(self.pick("requirements.txt")), 4)
 
+    def test_conftest_change_selects_all(self):
+        write(self.d, {"tests/conftest.py": ""})
+        self.assertEqual(len(self.pick("tests/conftest.py")), 4)
+
     def test_import_of_a_sibling_module_in_the_same_folder(self):
         d = Path(tempfile.mkdtemp())
         write(d, {"src/lib.py": "A = 1\n", "tests/helpers.py": "import lib\n", "tests/test_a.py": "import helpers\n", "tests/test_b.py": "import os\n"})
@@ -423,6 +436,14 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 124)
         ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
         self.assertNotIn("sleep 3141", ps)
+
+    def test_kill_tree_reaches_a_child_in_its_own_group(self):
+        seconds = "30.%d" % os.getpid()  # its own mark: one left by a failed run does not count
+        code = "import subprocess; p = subprocess.Popen(['sleep', '%s'], start_new_session=True); print('ready', flush=True); p.wait()" % seconds
+        with subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) as p:
+            self.assertEqual(p.stdout.readline(), "ready\n")
+            load("tree-bounded-run").kill_tree(p.pid)
+            self.assertFalse(running("sleep " + seconds))
 
     def test_poll_longer_than_the_time_limit_does_not_delay_it(self):
         r = self.run_tbr("--timeout", "1", "--poll", "6", "--", "sleep", "4.3143")
