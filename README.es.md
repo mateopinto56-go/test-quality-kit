@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mateopinto56-go/test-quality-kit@v0.3.0
+      - uses: mateopinto56-go/test-quality-kit@v0.4.0
 ```
 
 y di en `mutants.json`, en la raíz de tu repositorio, cómo se corren tus pruebas y qué hay que romper:
