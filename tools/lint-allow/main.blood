@@ -120,6 +120,18 @@ fn work(args: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
         std.sys.Stdio.eprintln(diagnostics(out.stdout) catch { _ => "${out.stdout}${out.stderr}" })
         return 2
     } }
+    // `blood lint` exits 1 when it has a warning to show: any other failure is not a clean result
+    let warned = false
+    for f in findings { if f.severity != "advice" { warned = true } }
+    let finished = match out.status {
+        .Code { code: 0 } => true,
+        .Code { code: 1 } => warned,
+        _ => false,
+    }
+    if !finished {
+        std.sys.Stdio.eprintln("lint-allow: `blood lint` failed without a finding to show\n${out.stderr}")
+        return 2
+    }
     let used: Vec<bool> = Vec.filled(entries.len(), false)
     let hidden: u64 = 0
     let bad: u64 = 0

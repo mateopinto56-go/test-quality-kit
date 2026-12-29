@@ -16,7 +16,7 @@ b/b.blood:5:5: warning lint[unused_local] (lints.b.sum): ...
 FAILED shown=1 allowed=1 unused_entries=0
 ```
 
-**What it does not do:** your editor and anyone who runs plain `blood lint` still see every finding. It takes names and files, not the flags of `blood lint`.
+**What it does not do:** anyone who runs plain `blood lint` still sees every finding. It takes names and files, not the flags of `blood lint`.
 
 An entry hides every finding of that rule in that place, including ones added later, so make the place as small as you can.
 
@@ -30,9 +30,9 @@ An entry hides every finding of that rule in that place, including ones added la
 
 An entry that hides nothing is reported and fails the run, so forgotten entries come out. An entry for a whole folder stays while one finding is left in it. That check is skipped when you name what to lint, as in `lint-allow a/a.blood`.
 
-A few findings carry no file (some `empty_catch_swallow`, for example). Those can only be allowed by declaration.
+A finding that carries no file can only be allowed by declaration.
 
-Exit code: 0 clean or advice only; 1 a warning or an unused entry; 2 a bad `lint-allow.json`, a flag, or code that does not compile.
+Exit code: 0 clean or advice only; 1 a warning or an unused entry; 2 a bad `lint-allow.json`, a flag, code that does not compile, or a `blood lint` that fails for another reason.
 
 ## Use
 

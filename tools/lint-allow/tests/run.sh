@@ -27,4 +27,8 @@ check not_json         2 "not a readable JSON list" "{"
 check does_not_compile 2 "[load] rejected syntax_error" "[$(e a/),$(e b/)]"
 check dead_flag        2 "flags are not accepted" "[$(e a/),$(e b/)]" --dead
 check fix_flag         2 "flags are not accepted" "[$(e a/),$(e b/)]" --fix
+# a `blood` that says there is nothing to show, and fails
+mkdir "$work/fake"; printf '#!/bin/sh\necho "{\\"schema_version\\":1,\\"findings\\":[]}"; exit %s\n' '$FAKE_EXIT' > "$work/fake/blood"; chmod +x "$work/fake/blood"
+real="$PATH"; export FAKE_EXIT
+for FAKE_EXIT in 1 2; do PATH="$work/fake:$real"; check "lint_fails_$FAKE_EXIT" 2 "failed without a finding to show" ""; done
 exit $bad
