@@ -593,6 +593,41 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 3); self.assertIn("omitted", r.stdout); self.assertIn("exit=3", r.stdout)
         self.assertIn("500", log.read_text())
 
+    def test_a_log_that_the_command_uses_is_refused_and_kept(self):
+        d = Path(tempfile.mkdtemp()); script = d / "task.sh"; data = d / "data.txt"; ran = d / "ran"
+        text = f"#!/bin/sh\ntouch '{ran}'\n"; script.write_text(text); script.chmod(0o755); data.write_text("keep me\n")
+        (d / "sym.txt").symlink_to(data); os.link(data, d / "hard.txt"); (d / "bin").mkdir(); os.link(data, d / "bin" / "plain")
+        cases = [("task.sh", ["./task.sh"]), ("./task.sh", [script]), (script, ["sh", "task.sh"]), ("task.sh", ["task.sh"]),
+                 ("data.txt", ["./task.sh", data]), ("sym.txt", ["./task.sh", "data.txt"]), ("data.txt", ["./task.sh", "x", "sym.txt"]),
+                 ("hard.txt", ["./task.sh", "data.txt"]), ("data.txt", ["./task.sh", "--input=./data.txt"]), ("data.txt", ["./task.sh", "in=hard.txt"]),
+                 ("data.txt", ["data.txt"]), ("bin/plain", ["plain"])]  # these two cannot start: not executable
+        if (d / "DATA.TXT").exists():  # a disk that takes both cases for the same name, as on most Macs
+            cases.append(("DATA.TXT", ["./task.sh", "data.txt"]))
+        def check(log, command, path=f"{d}{os.pathsep}{d / 'bin'}{os.pathsep}{os.environ['PATH']}", **kw):
+            r = subprocess.run([sys.executable, str(BIN / "tree-bounded-run"), "--log", str(log), "--", *map(str, command)], cwd=d, capture_output=True, text=True,
+                               env={**os.environ, "PATH": path}, **kw)
+            self.assertEqual((script.read_text(), data.read_text()), (text, "keep me\n"), "a file of the user was emptied")
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr); self.assertIn("same file", r.stderr); self.assertFalse(ran.exists())
+        for log, command in cases:
+            with self.subTest(log=str(log), command=list(map(str, command))):
+                script.write_text(text); data.write_text("keep me\n")
+                check(log, command)
+        with self.subTest("a script named without ./ and outside PATH"):
+            script.write_text(text); data.write_text("keep me\n")
+            check("task.sh", ["task.sh"], path=os.environ["PATH"])
+        with self.subTest("standard input"), open(data) as fh:
+            script.write_text(text)
+            check("data.txt", ["./task.sh"], stdin=fh)
+
+    def test_a_log_that_exists_and_the_command_does_not_use_is_written_again(self):
+        d = Path(tempfile.mkdtemp()); (d / "o.log").write_text("old\n" * 9); (d / "echo").write_text("not the command\n")
+        for log, command in (("o.log", ["echo", "new"]), ("echo", ["echo", "new"]), ("/dev/null", ["cat", "/dev/null"])):
+            with self.subTest(log):
+                r = subprocess.run([sys.executable, str(BIN / "tree-bounded-run"), "--log", log, "--", *command], cwd=d, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if log != "/dev/null":
+                    self.assertEqual((d / log).read_text(), "new\n")
+
     def test_tail_zero_shows_no_output_and_negative_tail_is_usage_error(self):
         log = Path(tempfile.mkdtemp()) / "o.log"
         r = self.run_tbr("--log", log, "--tail", "0", "--", "sh", "-c", "echo hidden-line")

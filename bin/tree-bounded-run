@@ -9,13 +9,14 @@ to the log file; the console shows only the last --tail bytes and a final line "
 Exit codes: the command's own; 124 time limit; 125 memory cap; 127 command not found;
 126 command found but it cannot be run; 2 usage error;
 128 plus the signal number if tree-bounded-run gets SIGTERM or SIGHUP: it then kills the whole tree (nohup keeps SIGHUP ignored).
+--log starts the file again if it exists. If it is the command itself, one of its arguments (also as --option=FILE) or its standard input, nothing runs and it exits 2.
 If ps fails, nothing can be measured: the command is killed and the exit code is 1. Truncated console output proves nothing:
 look at the exit code.
 --max-mem-mb, --timeout and --poll must be 0 or more; inf in --max-mem-mb or --timeout means no limit.
 Limit: sampling can miss a spike shorter than --poll; RSS counts shared pages once per process.
 Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than --max-mem-mb without being stopped.
 """
-import argparse, os, signal, subprocess, sys, tempfile, time
+import argparse, os, shutil, signal, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 
 
@@ -97,6 +98,12 @@ def main(argv=None):
         ap.error("--poll must be a finite number of seconds")
     if a.log:
         log = a.log
+        if os.path.isfile(log):  # opening it empties it: never one that the command is about to read
+            found = shutil.which(cmd[0])
+            program = [found] if found else [cmd[0], shutil.which(cmd[0], os.F_OK) or ""]  # it cannot start, but its file is not to be emptied either
+            for used in (0, *program, *cmd[1:], *(c.partition("=")[2] for c in cmd[1:])):  # 0: standard input
+                if os.path.exists(used) and os.path.samefile(used, log):
+                    ap.error(f"--log {log} is the same file as {used or 'standard input'}, which the command uses, and would be emptied: choose another file")
     else:
         fd, log = tempfile.mkstemp(prefix="tree-bounded-run-", suffix=".log")
         os.close(fd)

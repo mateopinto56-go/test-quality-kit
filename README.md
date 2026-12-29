@@ -13,12 +13,12 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | [`tools/leaky-tests`](tools/leaky-tests) | For [Blood](https://github.com/anomalyco/blood) packages: names the test that left a process running. Written in Blood, built apart from the four Python tools. |
 | [`tools/lint-allow`](tools/lint-allow) | For [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything. Written in Blood. |
 
-> **Known problem (all versions since v0.1.0):** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, you lose what was in it. For example, `tree-bounded-run --log data.txt -- sort data.txt` leaves `data.txt` empty and exits with 0. To avoid it, give `--log` the name of a new file, or leave `--log` out: the log then goes to a new temporary file.
+> **If you use v0.1.0 to v0.3.0, you can lose a file:** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, as in `tree-bounded-run --log data.txt -- sort data.txt`, what was in it is lost. Since v0.4.0, nothing runs and it exits with 2.
 
 ## Try it with one command
 
 ```sh
-uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-quality-kit/v0.2.1/bin/tree-bounded-run --max-mem-mb 100 -- python3 -c 'import time; x = bytearray(3 * 10**8); time.sleep(9)'
+uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-quality-kit/v0.4.0/bin/tree-bounded-run --max-mem-mb 100 -- python3 -c 'import time; x = bytearray(3 * 10**8); time.sleep(9)'
 ```
 
 The Python command asks for about 300 MB; `tree-bounded-run` stops it for going over the 100 MB cap and exits with 125. You need [uv](https://docs.astral.sh/uv/); there is nothing to clone.
