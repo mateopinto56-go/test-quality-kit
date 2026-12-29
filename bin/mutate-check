@@ -20,11 +20,14 @@ import argparse, json, os, shutil, signal, subprocess, sys, tempfile
 sys.dont_write_bytecode = True
 
 IGNORE = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache")
+# Git sets these for its hooks. A git command in your tests would follow them out of the copy, and commit to your repository.
+GIT_REPO = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"}
 
 
 def run_command(cmd, cwd, timeout):
     """Exit code of the command (None: past the limit), run in its own process group. Nothing of that group is left running."""
-    p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    env = {k: v for k, v in os.environ.items() if k not in GIT_REPO}
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         return p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:

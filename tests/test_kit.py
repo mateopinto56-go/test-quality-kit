@@ -5,6 +5,11 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
+for k in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[k]  # inside a git hook, the git commands of the tests would write to the repository of the hook
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # a script that starts the tests with & leaves Ctrl-C ignored, here and in what they run
+
 
 def tool(name, *args, cwd=None, env=None):
     return subprocess.run([sys.executable, str(BIN / name), *map(str, args)], capture_output=True, text=True, cwd=cwd, env={**os.environ, **(env or {})}, timeout=120)
@@ -287,6 +292,16 @@ class MutateCheck(unittest.TestCase):
                 (d / "m.json").write_text(json.dumps(cfg))
                 r = tool("mutate-check", d / "m.json")
                 self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("1 killed", r.stdout)
+
+    def test_git_in_the_tests_does_not_reach_the_repository_of_a_hook(self):
+        d = self.project(self.GOOD); repo = Path(tempfile.mkdtemp())
+        g = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, text=True).stdout
+        g("init", "-q"); g("commit", "-q", "--allow-empty", "-m", "base")
+        cfg = json.loads((d / "m.json").read_text())
+        cfg["command"] = "git init -q . && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m tests && " + cfg["command"]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json", env={"GIT_DIR": str(repo / ".git"), "GIT_INDEX_FILE": str(repo / ".git" / "index")})  # as git does for a hook in a worktree
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertEqual(g("log", "--format=%s"), "base\n")
 
     def test_command_is_ended_when_the_wait_fails(self):
         m = load("mutate-check")

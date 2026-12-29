@@ -11,6 +11,8 @@
 
 `mutate-check` said that every change was noticed when the changed file had to be built again with a tool that is not copied, for example one from `node_modules`. Now the first run, without changes, gives a new date to the files you list, so a build that looks at dates, like `make`, runs there too, and `mutate-check` stops with exit code 2. A build that compares contents is still not noticed.
 
+`mutate-check` in a git hook of a worktree: git commands in your tests went to your repository and not to the one that the test had made, so a test that commits added its commits to your branch. Git tells its hooks where the repository is with variables such as `GIT_DIR`; now they are not passed on.
+
 ## v0.3.0
 
 ### Added
