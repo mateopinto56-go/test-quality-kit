@@ -351,6 +351,15 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
 
+    def test_what_a_conftest_imports_affects_the_tests_below_it(self):
+        write(self.d, {"tests/web/conftest.py": "from pkg.util import *\npytest_plugins = ['tests.fix.db', 'pytester']\n", "tests/fix/db.py": "import pkg.other\n",
+                       "tests/web/test_page.py": "def test_page(client): client.get('/')\n", "tests/web/deep/test_form.py": "", "tests/webs/test_near.py": ""})
+        below = ["tests/web/deep/test_form.py", "tests/web/test_page.py"]
+        self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py", *below])
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py", *below])
+        write(self.d, {"conftest.py": "import pkg.core\n"})
+        self.assertEqual(self.pick("pkg/core.py"), self.pick("--list-all"))
+
     @unittest.skipIf(os.name == "nt", "needs symbolic links")
     def test_a_link_inside_a_linked_root_is_inside(self):
         write(self.d, {"p/test_b.py": "", "shared/requirements.txt": "x\n"})

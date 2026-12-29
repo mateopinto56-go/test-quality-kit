@@ -4,7 +4,8 @@
   affected-tests [--root DIR] [--since GIT_REF | FILE ...] [--all-on GLOB ...] [--list-all] [--run -- COMMAND ...]
 
 Builds the import graph of the project (static, with ast). A test file is affected when it is one of the changed
-files or when it imports, directly or through other project modules, a changed file. A changed non-Python file that
+files or when it imports, directly or through other project modules, a changed file. The conftest.py files that pytest
+loads for it, and the modules named in pytest_plugins, count as imports. A changed non-Python file that
 matches --all-on (default: conftest.py, setup.cfg, pyproject.toml, requirements*.txt, tox.ini, pytest.ini) selects ALL tests.
 With --run the selected test files are appended to COMMAND (for example: --run -- python3 -m pytest -q).
 Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
@@ -79,6 +80,8 @@ def build_graph(root, gone=()):
                 else:
                     mod = node.module or ""
                 wanted = [mod] + [mod + "." + a.name if mod else a.name for a in node.names]
+            elif isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "pytest_plugins" for t in node.targets):
+                wanted = [c.value for c in ast.walk(node.value) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
             for w in wanted:
                 parts = w.split(".")
                 for i in range(1, len(parts) + 1):
@@ -89,6 +92,13 @@ def build_graph(root, gone=()):
                         target = next((c for c in (base + ".py", os.path.join(base, "__init__.py")) if c in fileset), None)
                     if target and target != f:
                         graph[f].add(target)
+        # pytest loads the conftest.py next to a test file, and those of the folders above, before the file
+        folder = f
+        while is_test(f) and folder:
+            folder = os.path.dirname(folder)
+            conftest = os.path.join(folder, "conftest.py")
+            if conftest in fileset:
+                graph[f].add(conftest)
     return files, graph
 
 

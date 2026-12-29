@@ -4,9 +4,10 @@
 
 ### Fixed
 
-`affected-tests` selected no test, gave no warning and exited with 0 in two cases. Now it selects them:
+`affected-tests` selected no test, gave no warning and exited with 0 in three cases. Now it selects them:
 
 - A deleted file given relative to the current folder, when that folder is not `--root`, as in `affected-tests --root backend $(git diff --name-only)`. A name is now looked up in both folders.
+- A test file that reaches the changed module only through a fixture: it imports nothing, and `conftest.py` imports the module. The `conftest.py` in the folder of a test file and in the folders above it now count, as pytest loads them first, and so do the modules named in `pytest_plugins`. If your `conftest.py` imports most of your code, most changes now select every test below it.
 - On a disk that ignores capitals, as on most Macs, a changed file written with other capitals than on the disk: `PKG/core.py` for `pkg/core.py`, or `Requirements.txt` for `requirements.txt`.
 
 `mutate-check` said that every change was noticed when the changed file had to be built again with a tool that is not copied, for example one from `node_modules`. Now the first run, without changes, gives a new date to the files you list, so a build that looks at dates, like `make`, runs there too, and `mutate-check` stops with exit code 2. A build that compares contents is still not noticed.
