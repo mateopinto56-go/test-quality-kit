@@ -20,7 +20,7 @@ FAILED shown=1 allowed=1 unused_entries=0
 
 An entry hides every finding of that rule in that place, including ones added later, so make the place as small as you can.
 
-**Version:** tested with Blood 0.0.26. Blood is pre-alpha and changes without keeping compatibility, so a newer version may break this tool.
+**Version:** tested with Blood 0.0.26. A newer version of Blood may break this tool.
 
 ## Entries
 
