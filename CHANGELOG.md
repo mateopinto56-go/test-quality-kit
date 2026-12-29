@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0
+
+### Added
+
+`mutate-check` can be used as a step in GitHub Actions: see the README.
+
+### Fixed
+
+`mutate-check` said that every change was noticed when the command only passed the first time, for example because it creates a database outside the project and fails if it is already there. Now, if a change was noticed, it runs the command once more without changes, and stops with exit code 2 if that run does not pass.
+
+If the first run, without changes, goes past the time limit, `mutate-check` now says so and tells you to set a higher `timeout`. Before, it told you to fix the tests. The exit code is still 2.
+
+`affected-tests` on a disk that ignores capitals, as on most Macs: if a changed file and `--root` wrote the same folder with different capitals (`proj` and `Proj`), the file counted as outside, no test was selected and the exit code was 0. Now it is the same folder.
+
 ## v0.2.1
 
 ### Fixed

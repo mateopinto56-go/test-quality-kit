@@ -1,5 +1,5 @@
 import sys; sys.dont_write_bytecode = True
-import importlib.machinery, importlib.util, json, os, signal, socket, subprocess, tempfile, textwrap, time, unittest
+import importlib.machinery, importlib.util, json, os, re, signal, socket, subprocess, tempfile, textwrap, time, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -219,6 +219,32 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_a_baseline_past_the_limit_says_so(self):
+        d = self.project(self.GOOD)
+        for command, word in (("exec sleep 30.3148", '"timeout"'), ("exit 1", "fix the tests"), ("exit 124", "fix the tests")):
+            with self.subTest(command=command):
+                cfg = json.loads((d / "m.json").read_text()); cfg.update(command=command, timeout=0.5)
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn(word, r.stderr)
+                self.assertEqual("0.5 seconds" in r.stderr, word == '"timeout"')
+
+    def test_a_command_that_only_passes_once_is_not_all_killed(self):
+        d = self.project(self.GOOD)
+        for command in ("mkdir '%s'" % (d / "once"), "mkdir '%s' || exec sleep 30.3149" % (d / "slow")):
+            with self.subTest(command=command):
+                cfg = json.loads((d / "m.json").read_text()); cfg.update(command=command, timeout=2)
+                (d / "m.json").write_text(json.dumps(cfg))
+                r = tool("mutate-check", d / "m.json")
+                self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn("passed the first time and not the last", r.stderr)
+
+    def test_a_change_past_the_limit_has_the_code_124(self):
+        d = self.project(self.GOOD)
+        cfg = json.loads((d / "m.json").read_text()); cfg.update(command="grep -q 'a + b' src/calc.py || exec sleep 30.3150", timeout=1); del cfg["mutants"][1]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json", "--json")
+        self.assertEqual((r.returncode, [(m["status"], m["exit"]) for m in json.loads(r.stdout)["results"]]), (0, [("killed", 124)]))
+
     def test_bad_timeout_is_a_config_error_and_nothing_runs(self):
         d = self.project(self.GOOD)
         cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "touch ran"
@@ -256,6 +282,21 @@ class MutateCheck(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
 
 
+    def test_the_block_to_copy_into_github_actions(self):
+        root = BIN.parent
+        action = (root / "action.yml").read_text()
+        default, run = re.search(r"default: (\S+)", action)[1], re.search(r"run: (.+)", action)[1]
+        for name in ("README.md", "README.es.md"):
+            config = re.search(r"```json\n(.*?)```", (root / name).read_text(encoding="utf-8"), re.S)[1]
+            for tests, code, word in ((self.WEAK, 1, "SURVIVED"), (self.GOOD, 0, "KILLED")):
+                with self.subTest(readme=name, word=word):
+                    d = self.project(tests)
+                    (d / default).write_text(config)
+                    r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=d, capture_output=True, text=True, timeout=120,
+                                       env={**os.environ, "GITHUB_ACTION_PATH": str(root), "MUTATE_CHECK_CONFIG": default})
+                    self.assertEqual((r.returncode, r.stdout.split()[:2], r.stderr), (code, [word, "adult-boundary"], ""))
+
+
 class AffectedTests(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
@@ -282,6 +323,43 @@ class AffectedTests(unittest.TestCase):
                 r = tool("affected-tests", "--root", "alias", path, cwd=self.d)
                 self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_b.py"], ""))
         self.assertEqual(tool("affected-tests", "--root", "alias", self.d / "alias/requirements.txt", "--run", "--", "sh", "-c", "exit 1", cwd=self.d).returncode, 1)
+
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_a_linked_folder_inside_a_linked_root(self):
+        write(self.d, {"p/pkg/core.py": "x = 1\n", "p/test_core.py": "import pkg.core\n"})
+        (self.d / "p/lib").symlink_to("pkg"); (self.d / "alias").symlink_to("p")
+        for path in ("alias/lib/core.py", self.d / "alias/lib/core.py", "alias/pkg/core.py", "p/pkg/core.py"):
+            with self.subTest(path=path):
+                r = tool("affected-tests", "--root", "alias", path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_core.py"], ""))
+
+    def test_the_root_written_with_other_capitals_is_the_same_folder(self):
+        write(self.d, {"Proj/pkg/core.py": "x = 1\n", "Proj/tests/test_core.py": "import pkg.core\n"})
+        if not (self.d / "proj").exists(): self.skipTest("this disk tells capitals apart")
+        (self.d / "Proj/conftest.py").symlink_to("../shared.py"); (self.d / "shared.py").touch()
+        (self.d / "Proj/pkg/conftest.py").symlink_to("../../shared.py"); (self.d / "sub").symlink_to("proj/pkg")
+        for root, path in (("proj", self.d / "Proj/conftest.py"), ("Proj", self.d / "sub/conftest.py"), ("proj", self.d / "Proj/pkg/core.py"), ("Proj", self.d / "proj/pkg/core.py"), ("proj", "Proj/pkg/core.py")):
+            with self.subTest(root=root, path=path):
+                r = tool("affected-tests", "--root", root, path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["tests/test_core.py"], ""))
+
+    def test_since_with_the_root_written_with_other_capitals(self):
+        write(self.d, {"Sub/core.py": "x = 1\n", "Sub/test_core.py": "import core\n"})
+        if not (self.d / "sub").exists(): self.skipTest("this disk tells capitals apart")
+        git = lambda *a: subprocess.run(["git", "-C", str(self.d), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git("init"); git("add", "."); git("commit", "-m", "a"); write(self.d, {"Sub/core.py": "x = 2\n"})
+        r = tool("affected-tests", "--root", self.d / "sub", "--since", "HEAD")
+        self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["test_core.py"], ""))
+
+    def test_a_link_to_the_root_inside_it_is_a_file_of_the_root(self):
+        write(self.d, {"p/test_b.py": ""}); (self.d / "p/self").symlink_to(".")
+        r = tool("affected-tests", "--root", "p", "p/self", "--all-on", "self", cwd=self.d)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_b.py"]))
+
+    def test_a_deleted_file_of_a_folder_that_is_now_a_link_to_the_root(self):
+        write(self.d, {"p/test_m.py": "import old.m\n"}); (self.d / "p/old").symlink_to(".")
+        r = tool("affected-tests", "--root", "p", "old/m.py", cwd=self.d)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_m.py"]))
 
     def test_the_warning_for_settings_outside_the_root_says_what_is_not_selected(self):
         write(self.d, {"p/test_b.py": "", "notes.txt": ""})

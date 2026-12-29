@@ -120,6 +120,13 @@ def select(root, changed, all_on):
     return [t for t in tests if t in chset or closure(graph, t) & chset]
 
 
+def same_folder(path, root):
+    """The part of path that is root, as path writes it (a disk that ignores capitals takes proj for Proj), or None."""
+    if Path(root) in (path, *path.parents):
+        return Path(root)
+    return next((p for p in (path.parents if os.path.islink(path) else (path, *path.parents)) if os.path.exists(p) and os.path.samefile(p, root)), None)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     run_cmd = None
@@ -152,9 +159,10 @@ def main(argv=None):
             candidate = Path(os.path.abspath(path))
             if Path(root) not in (candidate, *candidate.parents):
                 inside = Path(os.path.realpath(candidate.parent), candidate.name)  # do not follow the file itself: a link in --root is in --root
-                candidate = inside if Path(root) in inside.parents else Path(os.path.realpath(candidate))
+                candidate = inside if same_folder(inside.parent, root) else Path(os.path.realpath(candidate))
+            top = same_folder(candidate, root)
             try:
-                changed.append(str(candidate.relative_to(root)))
+                changed.append(str(candidate.relative_to(top or root)))
             except ValueError:
                 note = "; it does not select all tests (with --since it would, if it is in this repository)" if any(fnmatch.fnmatch(os.path.basename(name), g) for g in a.all_on) else ""
                 print(f"warning: changed file is outside --root: {name}{note}", file=sys.stderr)
@@ -165,7 +173,8 @@ def main(argv=None):
                 return 2
             cdup = subprocess.run(["git", "-C", root, "rev-parse", "--show-cdup"], capture_output=True, text=True).stdout.strip()
             # diff paths are relative to the repository top, not to --root
-            changed += [os.path.relpath(os.path.join(root, cdup, p), root) for p in r.stdout.split("\0") if p]
+            full = [Path(os.path.abspath(os.path.join(root, cdup, p))) for p in r.stdout.split("\0") if p]
+            changed += [os.path.relpath(f, same_folder(f, root) or root) for f in full]
             u = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True, text=True, errors="surrogateescape")
             changed += [p for p in u.stdout.split("\0") if p]
         chosen = select(root, changed, a.all_on)

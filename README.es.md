@@ -48,9 +48,46 @@ impossible-log rerun 1 --model model-x --result "passes now"
 
 Sin `--run`, `affected-tests` solo lista los archivos de prueba afectados. Los códigos de salida están en el `--help` de cada herramienta (`tree-bounded-run`: 124 límite de tiempo, 125 tope de memoria, 128 más el número de la señal si lo paras con SIGTERM o SIGHUP, que también termina el comando; `mutate-check`: 1 sobrevivientes, 2 error de configuración).
 
+## En GitHub Actions
+
+Copia esto en `.github/workflows/mutants.yml`:
+
+```yaml
+name: mutants
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mateopinto56-go/test-quality-kit@v0.3.0
+```
+
+y di en `mutants.json`, en la raíz de tu repositorio, cómo se corren tus pruebas y qué hay que romper:
+
+```json
+{
+  "command": "python3 -m unittest discover -s tests",
+  "mutants": [
+    {"name": "adult-boundary", "file": "src/calc.py", "find": ">= 18", "replace": "> 18"}
+  ]
+}
+```
+
+La comprobación falla si tus pruebas siguen pasando al cambiar `>= 18` por `> 18`: nadie comprueba los 18 años. La orden puede ser de cualquier lenguaje. Antes de usarlo:
+
+- Las pruebas corren en copias de tu proyecto: una vez sin cambios, una por cada cambio y, si alguno se notó, otra vez sin cambios. Si fallan sin cambios, el código de salida es 2, así que tienen que poder repetirse en la misma máquina.
+- Las copias van sin `.git`, `node_modules`, `.venv` ni `venv`. Si tus pruebas necesitan algo de eso, créalo dentro de la orden: `npm ci && npm test`.
+- Si tus pruebas necesitan paquetes, instálalos entre los dos `uses`, por ejemplo `- run: python3 -m pip install pytest`.
+- No instales tu propio proyecto con `pip install`: las pruebas leerían el código original y no la copia cambiada. Usa `PYTHONPATH=src python3 -m pytest`.
+- Cada pasada puede durar 120 segundos. Un cambio que pasa del límite cuenta como `KILLED`. Si tus pruebas tardan más, añade `"timeout": 600` a `mutants.json`.
+- Para otro nombre de archivo, añade `with: {config: ci/mutants.json}`. Si está en una subcarpeta, como aquí, di en él dónde está la raíz del proyecto: `"cwd": ".."`.
+
 ## Límites
 
-- `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos. Las copias, también la de la primera pasada sin cambios, van sin `.git`, `node_modules`, `.venv` ni `venv`: si tus pruebas necesitan algo de eso, créalo dentro de la orden, como en `npm ci && npm test`. Después de cada pasada termina lo que la orden dejó corriendo, pero no un proceso que se fue a su propia sesión (`setsid`).
+- `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos. Las copias, también las de las pasadas sin cambios, van sin `.git`, `node_modules`, `.venv` ni `venv`: si tus pruebas necesitan algo de eso, créalo dentro de la orden, como en `npm ci && npm test`. Después de cada pasada termina lo que la orden dejó corriendo, pero no un proceso que se fue a su propia sesión (`setsid`).
 - `affected-tests` usa un grafo **estático**: los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI. Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas: en cualquier parte del repositorio con `--since`, pero solo dentro de `--root` si nombras los archivos.
 - `tree-bounded-run` mide la memoria cada `--poll` segundos y puede perder un pico más corto; la memoria residente cuenta las páginas compartidas una vez por proceso. No cuenta la memoria que el sistema ha comprimido (macOS lo hace con los procesos quietos) o pasado a swap, así que una orden puede usar más de `--max-mem-mb` sin que la corte.
 - `impossible-log` limpia formas conocidas de secretos y rechaza las entradas que aún parecen uno, pero no puede garantizar que no quede texto sensible: revisa las entradas antes de compartirlas.

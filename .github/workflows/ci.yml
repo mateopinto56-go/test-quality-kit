@@ -16,6 +16,29 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: bash tests/run.sh
+  action:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./
+        id: weak
+        continue-on-error: true
+        with:
+          config: examples/mutants.example.json
+      - name: The example never checks age 18, so the action must fail
+        run: test "${{ steps.weak.outcome }}" = failure
+      - name: Check age 18
+        run: |
+          printf '%s\n' 'import sys, unittest' 'sys.path.insert(0, "src")' 'from calc import is_adult' \
+            'class Eighteen(unittest.TestCase):' '    def test_eighteen(self): self.assertTrue(is_adult(18))' > examples/tests/test_eighteen.py
+      - uses: ./
+        with:
+          config: examples/mutants.example.json
+      - name: Without a config, the action reads mutants.json
+        run: |
+          printf '%s\n' '{"command": "grep -q \"a + b\" calc.py", "cwd": "examples/src",' \
+            ' "mutants": [{"name": "plus", "file": "calc.py", "find": "a + b", "replace": "a - b"}]}' > mutants.json
+      - uses: ./
   blood-tools:
     runs-on: ubuntu-24.04
     steps:

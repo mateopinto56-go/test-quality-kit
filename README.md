@@ -48,9 +48,46 @@ impossible-log rerun 1 --model model-x --result "passes now"
 
 Without `--run`, `affected-tests` only lists the affected test files. Exit codes are documented in each tool's `--help` (`tree-bounded-run`: 124 time limit, 125 memory cap, 128 plus the signal number if it is stopped with SIGTERM or SIGHUP, which also ends the command; `mutate-check`: 1 survivors, 2 setup error).
 
+## In GitHub Actions
+
+Copy this to `.github/workflows/mutants.yml`:
+
+```yaml
+name: mutants
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mateopinto56-go/test-quality-kit@v0.3.0
+```
+
+and say in `mutants.json`, at the top of your repository, how to run your tests and what to break:
+
+```json
+{
+  "command": "python3 -m unittest discover -s tests",
+  "mutants": [
+    {"name": "adult-boundary", "file": "src/calc.py", "find": ">= 18", "replace": "> 18"}
+  ]
+}
+```
+
+The job fails if your tests still pass with `>= 18` changed to `> 18`: nobody checks age 18. The command can be in any language. Before you use it:
+
+- The tests run in copies of your project: once unchanged, once per change and, if a change was noticed, once more unchanged. If they fail unchanged, the exit code is 2, so they must be able to run again on the same machine.
+- The copies leave out `.git`, `node_modules`, `.venv` and `venv`. If your tests need one of them, create it inside the command: `npm ci && npm test`.
+- If your tests need packages, install them between the two `uses`, for example `- run: python3 -m pip install pytest`.
+- Do not install your own project with `pip install`: the tests would read the original code and not the changed copy. Use `PYTHONPATH=src python3 -m pytest`.
+- Each run may take 120 seconds. A change that goes past the limit counts as `KILLED`. For slower tests, add `"timeout": 600` to `mutants.json`.
+- For another file name, add `with: {config: ci/mutants.json}`. If it is in a subfolder, as here, say in it where the top of the project is: `"cwd": ".."`.
+
 ## Limits
 
-- `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow. The copies, also the one for the first run without changes, leave out `.git`, `node_modules`, `.venv` and `venv`: if your tests need one, create it inside the command, as in `npm ci && npm test`. After each run it ends what the command left running, but not a process that moved to its own session (`setsid`).
+- `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow. The copies, also those for the runs without changes, leave out `.git`, `node_modules`, `.venv` and `venv`: if your tests need one, create it inside the command, as in `npm ci && npm test`. After each run it ends what the command left running, but not a process that moved to its own session (`setsid`).
 - `affected-tests` is a **static** graph: dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
 - `tree-bounded-run` samples memory every `--poll` seconds and can miss a shorter spike; RSS counts shared pages once per process. Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than `--max-mem-mb` without being stopped.
 - `impossible-log` scrubs known secret shapes and refuses entries that still look like a secret, but it cannot guarantee that no sensitive text remains: review entries before sharing them.
