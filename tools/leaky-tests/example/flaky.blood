@@ -1,0 +1,21 @@
+namespace flaky
+
+fn sh(script: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    let out = std.sys.Process.run(cmd)?
+    out.stdout.clone()
+}
+
+test "leaves a child" {
+    provide { std.sys.SystemProcess } { let _ = sh("sleep 341 >/dev/null 2>&1 & exit 0")? }
+}
+
+test "clean one" {
+    provide { std.sys.SystemProcess } { let _ = sh("exit 0")? }
+}
+
+test "leaves another" {
+    provide { std.sys.SystemProcess } { let _ = sh("sleep 342 >/dev/null 2>&1 & exit 0")? }
+}

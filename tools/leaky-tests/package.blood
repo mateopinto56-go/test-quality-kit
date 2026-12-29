@@ -1,0 +1,5 @@
+Package {
+    name: "leaky_tests"
+    version: "0.1.0"
+    entry: "leaky_tests.main"
+}
