@@ -40,12 +40,15 @@ def run_command(cmd, cwd, timeout):
             pass
 
 
-def run_unchanged(command, base, timeout, keep):
-    """Exit code of the command in a copy of the project without changes (None: past the limit)."""
+def run_unchanged(command, base, timeout, keep, files):
+    """Exit code of the command in a copy of the project without changes (None: past the limit). files look just saved, so they are built again, as in the mutants."""
     tmp = tempfile.mkdtemp(prefix="mutate-")
     try:  # in a copy, as the mutants: what is missing there would kill them all
         work = os.path.join(tmp, "p")
         shutil.copytree(base, work, ignore=IGNORE, ignore_dangling_symlinks=True)
+        for target in {inside(work, f) for f in files} - {None}:
+            if os.path.isfile(target):
+                os.utime(target)
         return run_command(command, work, timeout)
     finally:
         if not keep:
@@ -94,7 +97,8 @@ def main(argv=None):
     if timeout is not None and (type(timeout) not in (int, float) or not timeout > 0):  # NaN is never > 0
         print("error: bad config: timeout must be a number of seconds above 0, without quotes, or null for no limit (got %s)" % json.dumps(timeout), file=sys.stderr)
         return 2
-    rc = run_unchanged(command, base, timeout, a.keep)
+    files = {m["file"] for m in selected}
+    rc = run_unchanged(command, base, timeout, a.keep, files)
     if rc is None:
         print("error: the baseline did not end in %s seconds: set a higher \"timeout\" in the config" % timeout, file=sys.stderr)
         return 2
@@ -132,7 +136,7 @@ def main(argv=None):
         finally:
             if not a.keep:
                 shutil.rmtree(tmp, ignore_errors=True)
-    if not setup_error and any(r["status"] == "killed" for r in results) and run_unchanged(command, base, timeout, a.keep) != 0:
+    if not setup_error and any(r["status"] == "killed" for r in results) and run_unchanged(command, base, timeout, a.keep, files) != 0:
         print("error: without changes, the command passed the first time and not the last: no KILLED can be trusted. Make it give the same result every time (does it leave a file, a database or a server outside the project?)", file=sys.stderr)
         return 2
     survivors = [r for r in results if r["status"] == "survived"]

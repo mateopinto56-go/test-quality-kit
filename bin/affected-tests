@@ -110,9 +110,11 @@ def select(root, changed, all_on):
     changed = [os.path.normpath(c) for c in changed]
     gone = [c for c in changed if c.endswith(".py") and not os.path.exists(os.path.join(root, c))]
     files, graph = build_graph(root, gone)
+    real, known = {f.lower(): f for f in files}, set(files)  # on a disk that ignores capitals, PKG/core.py is pkg/core.py
+    changed = [c if c in known or not os.path.exists(os.path.join(root, c)) else real.get(c.lower(), c) for c in changed]
     tests = [f for f in files if is_test(f)]
     for c in changed:
-        if not c.endswith(".py") and any(fnmatch.fnmatch(os.path.basename(c), g) for g in all_on):
+        if not c.endswith(".py") and any(fnmatch.fnmatch(os.path.basename(c), g) or fnmatch.fnmatch(os.path.basename(c).lower(), g.lower()) for g in all_on):
             return tests
         if c.endswith(".py") and os.path.basename(c) == "conftest.py":
             return tests
@@ -153,17 +155,19 @@ def main(argv=None):
             ap.error("give changed files or --since REF")
         changed = []
         for name in a.files:
-            path = os.path.join(root, name)
-            if not os.path.lexists(path) and os.path.lexists(name):
-                path = name
-            candidate = Path(os.path.abspath(path))
-            if Path(root) not in (candidate, *candidate.parents):
-                inside = Path(os.path.realpath(candidate.parent), candidate.name)  # do not follow the file itself: a link in --root is in --root
-                candidate = inside if same_folder(inside.parent, root) else Path(os.path.realpath(candidate))
-            top = same_folder(candidate, root)
-            try:
-                changed.append(str(candidate.relative_to(top or root)))
-            except ValueError:
+            paths, found = [os.path.join(root, name), name], False  # nothing tells which of the two folders it is relative to, so look in both
+            there = [p for p in paths if os.path.lexists(p)] or paths
+            for path in paths:
+                candidate = Path(os.path.abspath(path))
+                if Path(root) not in (candidate, *candidate.parents):
+                    inside = Path(os.path.realpath(candidate.parent), candidate.name)  # do not follow the file itself: a link in --root is in --root
+                    candidate = inside if same_folder(inside.parent, root) else Path(os.path.realpath(candidate))
+                top = same_folder(candidate, root) or Path(root)
+                if top in (candidate, *candidate.parents):
+                    found = found or path in there
+                    if path in there or (name.endswith(".py") and candidate.name != "conftest.py"):  # it exists in the other folder: here it may be a deleted module
+                        changed.append(str(candidate.relative_to(top)))
+            if not found:
                 note = "; it does not select all tests (with --since it would, if it is in this repository)" if any(fnmatch.fnmatch(os.path.basename(name), g) for g in a.all_on) else ""
                 print(f"warning: changed file is outside --root: {name}{note}", file=sys.stderr)
         if a.since:

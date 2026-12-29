@@ -229,6 +229,15 @@ class MutateCheck(unittest.TestCase):
                 r = tool("mutate-check", d / "m.json")
                 self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn("passed the first time and not the last", r.stderr)
 
+    def test_a_build_that_cannot_run_in_the_copy_is_not_all_killed(self):
+        d = self.project(self.GOOD)
+        write(d, {"built": ""}); (d / "node_modules").mkdir()
+        os.utime(d / "src/calc.py", (1, 1))  # already built: only a changed file is built again, with a tool that is not copied
+        cfg = json.loads((d / "m.json").read_text()); cfg["command"] = "[ built -nt src/calc.py ] || [ -d node_modules ]"
+        os.utime(d / "built", (2, 2)); (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json")
+        self.assertEqual((r.returncode, r.stdout), (2, "")); self.assertIn("node_modules", r.stderr)
+
     def test_a_change_past_the_limit_has_the_code_124(self):
         d = self.project(self.GOOD)
         cfg = json.loads((d / "m.json").read_text()); cfg.update(command="grep -q 'a + b' src/calc.py || exec sleep 30.3150", timeout=1); del cfg["mutants"][1]
@@ -334,6 +343,18 @@ class AffectedTests(unittest.TestCase):
                 r = tool("affected-tests", "--root", root, path, cwd=self.d)
                 self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["tests/test_core.py"], ""))
 
+    def test_a_folder_inside_the_root_written_with_other_capitals(self):
+        write(self.d, {"proj/pkg/core.py": "x = 1\n", "proj/tests/test_core.py": "import pkg.core\n"})
+        if not (self.d / "proj/PKG").exists(): self.skipTest("this disk tells capitals apart")
+        write(self.d, {"proj/requirements.txt": "x\n"})
+        for path in ("proj/PKG/core.py", "Proj/pkg/Core.py", "PKG/core.py", "proj/pkg/core.py", "proj/Requirements.txt"):
+            with self.subTest(path=path):
+                r = tool("affected-tests", "--root", "proj", path, cwd=self.d)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["tests/test_core.py"], ""))
+        write(self.d, {"proj/Makefile": ""})
+        r = tool("affected-tests", "--root", "proj", "proj/makefile", "--all-on", "Makefile", cwd=self.d)
+        self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["tests/test_core.py"], ""))
+
     def test_since_with_the_root_written_with_other_capitals(self):
         write(self.d, {"Sub/core.py": "x = 1\n", "Sub/test_core.py": "import core\n"})
         if not (self.d / "sub").exists(): self.skipTest("this disk tells capitals apart")
@@ -351,6 +372,15 @@ class AffectedTests(unittest.TestCase):
         write(self.d, {"p/test_m.py": "import old.m\n"}); (self.d / "p/old").symlink_to(".")
         r = tool("affected-tests", "--root", "p", "old/m.py", cwd=self.d)
         self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_m.py"]))
+
+    def test_a_file_that_exists_only_outside_the_root_is_warned_about(self):
+        write(self.d, {"p/pkg/a.py": "", "p/test_gone.py": "import gone\n", "gone.py": "", "x.py": ""})
+        for cwd, root, name, tests in (("p/pkg", "..", "../x.py", []), ("p/pkg", "..", "../requirements.txt", []), (".", "p", "gone.py", ["test_gone.py"]), (".", "p", "requirements.txt", [])):
+            with self.subTest(cwd=cwd, name=name):
+                r = tool("affected-tests", "--root", root, name, cwd=self.d / cwd)
+                self.assertEqual((r.returncode, r.stdout.split()), (0, tests)); self.assertIn("warning: changed file is outside --root: " + name, r.stderr)
+        (self.d / "p/x.py").touch()  # from p/pkg, ../x.py is in --root; seen from --root, it is the one outside
+        self.assertEqual(tool("affected-tests", "--root", "..", "../x.py", cwd=self.d / "p/pkg").stderr, "")
 
     def test_the_warning_for_settings_outside_the_root_says_what_is_not_selected(self):
         write(self.d, {"p/test_b.py": "", "notes.txt": ""})
@@ -470,6 +500,20 @@ class AffectedTests(unittest.TestCase):
     def test_deleted_module_still_selects_its_importers(self):
         (self.d / "pkg" / "other.py").unlink()
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_a_deleted_file_can_be_relative_to_the_current_folder_or_to_the_root(self):
+        (self.d / "pkg/other.py").unlink()
+        for cwd, path in ((self.d.parent, self.d.name + "/pkg/other.py"), (self.d.parent, "pkg/other.py"), (self.d / "pkg", "other.py"), (self.d / "pkg", "pkg/other.py")):
+            with self.subTest(cwd=cwd, path=path):
+                r = tool("affected-tests", "--root", self.d, path, cwd=cwd)
+                self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ["tests/test_other.py"], ""))
+        write(self.d, {"other.py": ""})  # the same name in the other folder does not hide the deleted one
+        for cwd in (self.d / "pkg", self.d):
+            with self.subTest(cwd=cwd):
+                r = tool("affected-tests", "--root", self.d, "other.py", "pkg/gone.py", cwd=cwd)
+                self.assertEqual((r.returncode, r.stdout.split()), (0, ["tests/test_other.py"] if cwd != self.d else []))
+        r = tool("affected-tests", "--root", self.d, "../gone.py", cwd=self.d)
+        self.assertEqual((r.returncode, r.stdout), (0, "")); self.assertIn("warning: changed file is outside --root: ../gone.py", r.stderr)
 
 
 class TreeBoundedRun(unittest.TestCase):
