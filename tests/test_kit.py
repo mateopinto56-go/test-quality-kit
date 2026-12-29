@@ -360,6 +360,20 @@ class AffectedTests(unittest.TestCase):
         write(self.d, {"conftest.py": "import pkg.core\n"})
         self.assertEqual(self.pick("pkg/core.py"), self.pick("--list-all"))
 
+    def test_every_way_to_write_pytest_plugins(self):
+        write(self.d, {"tests/web/test_page.py": "", "tests/fix/db.py": "import pkg.other\n"})
+        for line in ("pytest_plugins = 'tests.fix.db'", "pytest_plugins = 'pytester,tests.fix.db'", "pytest_plugins = ('tests.fix.db',)",
+                     "pytest_plugins: list[str] = ['tests.fix.db']", "pytest_plugins = []\npytest_plugins += ['tests.fix.db']"):
+            with self.subTest(line=line):
+                write(self.d, {"tests/web/conftest.py": line + "\n"})
+                self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py", "tests/web/test_page.py"])
+        write(self.d, {"tests/web/conftest.py": "pytest_plugins: list[str]\n"})
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_the_init_of_the_packages_that_hold_a_test_counts(self):
+        write(self.d, {"checks/__init__.py": "import pkg.other\n", "checks/in/__init__.py": "", "checks/in/test_a.py": "", "checks/out/test_b.py": "", "checks/test_c.py": ""})
+        self.assertEqual(self.pick("pkg/other.py"), ["checks/in/test_a.py", "checks/test_c.py", "tests/test_other.py"])
+
     @unittest.skipIf(os.name == "nt", "needs symbolic links")
     def test_a_link_inside_a_linked_root_is_inside(self):
         write(self.d, {"p/test_b.py": "", "shared/requirements.txt": "x\n"})
