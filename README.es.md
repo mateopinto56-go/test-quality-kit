@@ -78,11 +78,11 @@ y di en `mutants.json`, en la raíz de tu repositorio, cómo se corren tus prueb
 
 La comprobación falla si tus pruebas siguen pasando al cambiar `>= 18` por `> 18`: nadie comprueba los 18 años. La orden puede ser de cualquier lenguaje. Antes de usarlo:
 
-- Las pruebas corren en copias de tu proyecto: una vez sin cambios, una por cada cambio y, si alguno se notó, otra vez sin cambios. Si fallan sin cambios, el código de salida es 2, así que tienen que poder repetirse en la misma máquina.
+- Las pruebas corren en copias de tu proyecto: una vez sin cambios, una por cada cambio y, si alguno se notó, otra vez sin cambios. Si fallan sin cambios, el código de salida es 2, así que tienen que poder repetirse en la misma máquina, también después de fallar.
 - Las copias van sin `.git`, `node_modules`, `.venv` ni `venv`. Si tus pruebas necesitan algo de eso, créalo dentro de la orden: `npm ci && npm test`.
 - Si tus pruebas necesitan paquetes, instálalos entre los dos `uses`, por ejemplo `- run: python3 -m pip install pytest`.
-- No instales tu propio proyecto con `pip install`: las pruebas leerían el código original y no la copia cambiada. Usa `PYTHONPATH=src python3 -m pytest`.
-- Cada pasada puede durar 120 segundos. Un cambio que pasa del límite cuenta como `KILLED`. Si tus pruebas tardan más, añade `"timeout": 600` a `mutants.json`.
+- No instales tu propio proyecto con `pip install`: las pruebas podrían leer el código original y no la copia cambiada. Usa `PYTHONPATH=src python3 -m pytest`.
+- Cada pasada puede durar 120 segundos. Un cambio que pasa del límite cuenta como `KILLED`. Las pasadas sin cambios pueden construir todos los archivos que listas, no solo uno. Si tus pruebas o tu construcción tardan más, añade `"timeout": 600` a `mutants.json`.
 - Para otro nombre de archivo, añade `with: {config: ci/mutants.json}`. Si está en una subcarpeta, como aquí, di en él dónde está la raíz del proyecto: `"cwd": ".."`.
 
 ## Límites

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+`affected-tests` selected no test, gave no warning and exited with 0 in two cases. Now it selects them:
+
+- A deleted file given relative to the current folder, when that folder is not `--root`, as in `affected-tests --root backend $(git diff --name-only)`. A name is now looked up in both folders.
+- On a disk that ignores capitals, as on most Macs, a changed file written with other capitals than on the disk: `PKG/core.py` for `pkg/core.py`, or `Requirements.txt` for `requirements.txt`.
+
+`mutate-check` said that every change was noticed when the changed file had to be built again with a tool that is not copied, for example one from `node_modules`. Now the first run, without changes, gives a new date to the files you list, so a build that looks at dates, like `make`, runs there too, and `mutate-check` stops with exit code 2. A build that compares contents is still not noticed.
+
 ## v0.3.0
 
 ### Added
