@@ -370,9 +370,12 @@ class AffectedTests(unittest.TestCase):
         write(self.d, {"tests/web/conftest.py": "pytest_plugins: list[str]\n"})
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
 
-    def test_the_init_of_the_packages_that_hold_a_test_counts(self):
+    def test_the_init_of_the_folders_above_a_test_counts(self):
         write(self.d, {"checks/__init__.py": "import pkg.other\n", "checks/in/__init__.py": "", "checks/in/test_a.py": "", "checks/out/test_b.py": "", "checks/test_c.py": ""})
-        self.assertEqual(self.pick("pkg/other.py"), ["checks/in/test_a.py", "checks/test_c.py", "tests/test_other.py"])
+        self.assertEqual(self.pick("pkg/other.py"), ["checks/in/test_a.py", "checks/out/test_b.py", "checks/test_c.py", "tests/test_other.py"])
+        write(self.d, {"pkg/__init__.py": "from .util import core\n", "pkg/test_in.py": ""})
+        r = tool("affected-tests", "--root", self.d / "pkg", self.d / "pkg/core.py")
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_in.py"]), r.stderr)  # --root is a package
 
     @unittest.skipIf(os.name == "nt", "needs symbolic links")
     def test_a_link_inside_a_linked_root_is_inside(self):
