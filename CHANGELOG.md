@@ -8,7 +8,7 @@
 
 ### Fixed
 
-**`tree-bounded-run --log` could empty a file of yours.** It emptied the log file before your command started, so `tree-bounded-run --log data.txt -- sort data.txt` left `data.txt` empty and exited with 0. It happens from v0.1.0 to v0.3.0. Now, if the log is the command itself, one of its arguments (also as `--option=FILE`) or its standard input, nothing runs and it exits with 2. That also refuses a command that writes to its own log by name, once that file exists.
+**`tree-bounded-run --log` could empty a file of yours.** It emptied the log file before your command started, so `tree-bounded-run --log data.txt -- sort data.txt` left `data.txt` empty and exited with 0. It happens from v0.1.0 to v0.3.0. Now, if the log is the command itself, one of its arguments (also as `--option=FILE`) or its standard input, nothing runs and it exits with 2. That also refuses a command that writes to its own log by name, once that file exists. A file named inside `sh -c '…'`, a script, `@file` or a folder is not noticed and is still emptied.
 
 `affected-tests` selected no test, gave no warning and exited with 0 in three cases. Now it selects them:
 

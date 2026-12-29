@@ -13,7 +13,7 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | [`tools/leaky-tests`](tools/leaky-tests) | For [Blood](https://github.com/anomalyco/blood) packages: names the test that left a process running. Written in Blood, built apart from the four Python tools. |
 | [`tools/lint-allow`](tools/lint-allow) | For [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything. Written in Blood. |
 
-> **If you use v0.1.0 to v0.3.0, you can lose a file:** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, as in `tree-bounded-run --log data.txt -- sort data.txt`, what was in it is lost. Since v0.4.0, nothing runs and it exits with 2.
+> **If you use v0.1.0 to v0.3.0, you can lose a file:** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, as in `tree-bounded-run --log data.txt -- sort data.txt`, what was in it is lost. Since v0.4.0 it exits with 2, and runs nothing, if that file is the command, one of its arguments or its standard input. It does not see a file named inside `sh -c '…'`, a script, `@file` or a folder, and still empties it: give `--log` a new file.
 
 ## Try it with one command
 

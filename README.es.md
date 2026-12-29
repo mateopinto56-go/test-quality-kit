@@ -13,7 +13,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | [`tools/leaky-tests`](tools/leaky-tests) | Para paquetes de [Blood](https://github.com/anomalyco/blood): dice qué prueba dejó un proceso encendido. Escrita en Blood, se compila aparte de las cuatro de Python. |
 | [`tools/lint-allow`](tools/lint-allow) | Para paquetes de [Blood](https://github.com/anomalyco/blood): permite un aviso de `blood lint` en un solo sitio y con su motivo, y avisa de los permisos que ya no tapan nada. Escrita en Blood. |
 
-> **Si usas de la v0.1.0 a la v0.3.0, puedes perder un archivo:** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, como en `tree-bounded-run --log datos.txt -- sort datos.txt`, pierdes lo que tenía. Desde la v0.4.0 no arranca nada y sale con 2.
+> **Si usas de la v0.1.0 a la v0.3.0, puedes perder un archivo:** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, como en `tree-bounded-run --log datos.txt -- sort datos.txt`, pierdes lo que tenía. Desde la v0.4.0 sale con 2, sin arrancar nada, si ese archivo es el comando, uno de sus argumentos o su entrada estándar. No ve el que va dentro de `sh -c '…'`, de un guion, de `@archivo` o de una carpeta, y lo sigue vaciando: pon en `--log` un archivo nuevo.
 
 ## Pruébalo con una sola orden
 
