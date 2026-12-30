@@ -11,6 +11,7 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | `bin/tree-bounded-run` | Runs a command with a memory cap on its **whole process tree**, a time limit and bounded console output; the full output goes to a log. |
 | `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and the last 4000 characters of its output) with secret scrubbing, to retry them later with a better model or tool. |
 | [`tools/leaky-tests`](tools/leaky-tests) | For [Blood](https://github.com/anomalyco/blood) packages: names the test that left a process running. Written in Blood, built apart from the four Python tools. |
+| [`tools/lint-allow`](tools/lint-allow) | For [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything. Written in Blood. |
 
 > **Known problem (all versions since v0.1.0):** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, you lose what was in it. For example, `tree-bounded-run --log data.txt -- sort data.txt` leaves `data.txt` empty and exits with 0. To avoid it, give `--log` the name of a new file, or leave `--log` out: the log then goes to a new temporary file.
 

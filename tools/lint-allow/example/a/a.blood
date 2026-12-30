@@ -1,0 +1,7 @@
+namespace lints.a
+
+pub fn sum(n: u64) -> u64 {
+    let total = n + 1
+    let unused = 3u64
+    total
+}

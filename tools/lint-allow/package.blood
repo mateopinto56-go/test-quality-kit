@@ -1,0 +1,5 @@
+Package {
+    name: "lint_allow"
+    version: "0.1.0"
+    entry: "lint_allow.main"
+}

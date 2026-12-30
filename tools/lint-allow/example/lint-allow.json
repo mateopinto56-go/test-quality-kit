@@ -1,0 +1,3 @@
+[
+  {"rule": "unused_local", "in": "lints.a.sum", "reason": "kept for the debugger"}
+]
