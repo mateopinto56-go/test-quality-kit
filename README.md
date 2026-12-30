@@ -11,13 +11,14 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | `bin/tree-bounded-run` | Runs a command with a memory cap on its **whole process tree**, a time limit and bounded console output; the full output goes to a log. |
 | `bin/impossible-log` | Append-only log of tasks a worker could not finish (literal prompt, starting commit, failing check and the last 4000 characters of its output) with secret scrubbing, to retry them later with a better model or tool. |
 | [`tools/leaky-tests`](tools/leaky-tests) | For [Blood](https://github.com/anomalyco/blood) packages: names the test that left a process running. Written in Blood, built apart from the four Python tools. |
+| [`tools/lint-allow`](tools/lint-allow) | For [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything. Written in Blood. |
 
-> **Known problem (all versions since v0.1.0):** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, you lose what was in it. For example, `tree-bounded-run --log data.txt -- sort data.txt` leaves `data.txt` empty and exits with 0. To avoid it, give `--log` the name of a new file, or leave `--log` out: the log then goes to a new temporary file.
+> **If you use v0.1.0 to v0.3.0, you can lose a file:** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, as in `tree-bounded-run --log data.txt -- sort data.txt`, what was in it is lost. Since v0.4.0 it exits with 2, and runs nothing, if that file is the command, one of its arguments or its standard input. It does not see a file named inside `sh -c '…'`, a script, `@file` or a folder, and still empties it: give `--log` a new file.
 
 ## Try it with one command
 
 ```sh
-uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-quality-kit/v0.2.1/bin/tree-bounded-run --max-mem-mb 100 -- python3 -c 'import time; x = bytearray(3 * 10**8); time.sleep(9)'
+uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-quality-kit/v0.4.0/bin/tree-bounded-run --max-mem-mb 100 -- python3 -c 'import time; x = bytearray(3 * 10**8); time.sleep(9)'
 ```
 
 The Python command asks for about 300 MB; `tree-bounded-run` stops it for going over the 100 MB cap and exits with 125. You need [uv](https://docs.astral.sh/uv/); there is nothing to clone.
@@ -62,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: mateopinto56-go/test-quality-kit@v0.3.0
+      - uses: mateopinto56-go/test-quality-kit@v0.4.0
 ```
 
 and say in `mutants.json`, at the top of your repository, how to run your tests and what to break:
@@ -88,7 +89,7 @@ The job fails if your tests still pass with `>= 18` changed to `> 18`: nobody ch
 ## Limits
 
 - `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow. The copies, also those for the runs without changes, leave out `.git`, `node_modules`, `.venv` and `venv`: if your tests need one, create it inside the command, as in `npm ci && npm test`. After each run it ends what the command left running, but not a process that moved to its own session (`setsid`).
-- `affected-tests` is a **static** graph: dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
+- `affected-tests` is a **static** graph, and it counts what loads before a test file: the `conftest.py` and the `__init__.py` of its folder and of those above, and the modules in `pytest_plugins`, if they are written as text with `=` or `+=`; a variable, `.append` or `.extend` is not seen. Those above `--root` are not seen. Dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
 - `tree-bounded-run` samples memory every `--poll` seconds and can miss a shorter spike; RSS counts shared pages once per process. Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than `--max-mem-mb` without being stopped.
 - `impossible-log` scrubs known secret shapes and refuses entries that still look like a secret, but it cannot guarantee that no sensitive text remains: review entries before sharing them.
 - A password made only of lowercase words that starts with disk, task, risk, desk or mask, such as `desk-lamp-orange-river`, stays in sight unless something on the same line, at most 200 characters before it, marks it as a password (`password`, `token`, `=`, `:`, `-p`, a user in a URL). v0.1.0 hid it. To hide it, write `password=` right before it, or remove it.

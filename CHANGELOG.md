@@ -1,15 +1,24 @@
 # Changelog
 
-## Unreleased
+## v0.4.0
+
+### Added
+
+[`tools/lint-allow`](tools/lint-allow), for [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything.
 
 ### Fixed
 
-`affected-tests` selected no test, gave no warning and exited with 0 in two cases. Now it selects them:
+**`tree-bounded-run --log` could empty a file of yours.** It emptied the log file before your command started, so `tree-bounded-run --log data.txt -- sort data.txt` left `data.txt` empty and exited with 0. It happens from v0.1.0 to v0.3.0. Now, if the log is the command itself, one of its arguments (also as `--option=FILE`) or its standard input, nothing runs and it exits with 2. That also refuses a command that writes to its own log by name, once that file exists. A file named inside `sh -c '…'`, a script, `@file` or a folder is not noticed and is still emptied.
+
+`affected-tests` selected no test, gave no warning and exited with 0 in three cases. Now it selects them:
 
 - A deleted file given relative to the current folder, when that folder is not `--root`, as in `affected-tests --root backend $(git diff --name-only)`. A name is now looked up in both folders.
+- A test file that reaches the changed module only through a fixture: it imports nothing, and `conftest.py` imports the module. What is loaded before a test file counts now: the `conftest.py` in its folder and in the folders above, the modules named in `pytest_plugins` and the `__init__.py` of its folder and of the folders above. If your `conftest.py` imports most of your code, most changes now select every test below it.
 - On a disk that ignores capitals, as on most Macs, a changed file written with other capitals than on the disk: `PKG/core.py` for `pkg/core.py`, or `Requirements.txt` for `requirements.txt`.
 
 `mutate-check` said that every change was noticed when the changed file had to be built again with a tool that is not copied, for example one from `node_modules`. Now the first run, without changes, gives a new date to the files you list, so a build that looks at dates, like `make`, runs there too, and `mutate-check` stops with exit code 2. A build that compares contents is still not noticed.
+
+`mutate-check` in a git hook of a worktree: git commands in your tests went to your repository and not to the one that the test had made, so a test that commits added its commits to your branch. Git tells its hooks where the repository is with variables such as `GIT_DIR`; now they are not passed on.
 
 ## v0.3.0
 

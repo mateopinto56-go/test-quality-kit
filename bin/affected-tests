@@ -4,14 +4,15 @@
   affected-tests [--root DIR] [--since GIT_REF | FILE ...] [--all-on GLOB ...] [--list-all] [--run -- COMMAND ...]
 
 Builds the import graph of the project (static, with ast). A test file is affected when it is one of the changed
-files or when it imports, directly or through other project modules, a changed file. A changed non-Python file that
+files or when it imports, directly or through other project modules, a changed file. The conftest.py files that pytest
+loads for it, the __init__.py of its folder and of those above, and the modules named in pytest_plugins count as imports. A changed non-Python file that
 matches --all-on (default: conftest.py, setup.cfg, pyproject.toml, requirements*.txt, tox.ini, pytest.ini) selects ALL tests.
 With --run the selected test files are appended to COMMAND (for example: --run -- python3 -m pytest -q).
 Test files are test_*.py and *_test.py. Source roots tried: the root and root/src.
 Changed files can be absolute or relative to --root or the current directory. Paths outside --root are skipped with a warning,
 even if they match --all-on. --since does look at the whole repository: there, a tracked file that changed and matches --all-on selects ALL
 tests wherever it is.
-Limits: dynamic imports (importlib, __import__ with variables), plugins and data files are invisible to a static graph.
+Limits: dynamic imports (importlib, __import__ with variables), a pytest_plugins that is not written as text with = or += (a variable, .append or .extend), plugins and data files are invisible to a static graph.
 Exit codes: 0 ok (with --run, the command's exit code; 127 command not found; 126 found but it cannot be run), 2 usage error. Nothing selected exits 0 and prints nothing (with --run, "no affected tests").
 """
 import argparse, ast, fnmatch, os, subprocess, sys
@@ -65,7 +66,7 @@ def build_graph(root, gone=()):
                 tree = ast.parse(fh.read())
         except (SyntaxError, OSError):
             continue
-        pkg_parts = (module_names(f, src_roots) or [""])[0].split(".")
+        pkg_parts = [p for p in (module_names(f, src_roots) or [""])[0].split(".") if p]  # none if --root is a package
         if not f.endswith("__init__.py"):
             pkg_parts = pkg_parts[:-1]
         for node in ast.walk(tree):
@@ -79,6 +80,10 @@ def build_graph(root, gone=()):
                 else:
                     mod = node.module or ""
                 wanted = [mod] + [mod + "." + a.name if mod else a.name for a in node.names]
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                if any(getattr(t, "id", "") == "pytest_plugins" for t in getattr(node, "targets", None) or [node.target]):
+                    texts = [c.value for c in ast.walk(node) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
+                    wanted = [name for t in texts for name in t.split(",") if name]
             for w in wanted:
                 parts = w.split(".")
                 for i in range(1, len(parts) + 1):
@@ -89,6 +94,11 @@ def build_graph(root, gone=()):
                         target = next((c for c in (base + ".py", os.path.join(base, "__init__.py")) if c in fileset), None)
                     if target and target != f:
                         graph[f].add(target)
+        # before a test file, pytest loads the conftest.py and the __init__.py of its folder and of those above
+        folder = f
+        while is_test(f) and folder:
+            folder = os.path.dirname(folder)
+            graph[f].update({os.path.join(folder, n) for n in ("conftest.py", "__init__.py")} & fileset)
     return files, graph
 
 

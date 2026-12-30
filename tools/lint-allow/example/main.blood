@@ -1,0 +1,5 @@
+namespace lints
+
+pub fn main() -> u8 {
+    if lints.a.sum(1) + lints.b.sum(1) == 4 { 0 } else { 1 }
+}

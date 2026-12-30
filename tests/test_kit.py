@@ -5,6 +5,11 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
+for k in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[k]  # inside a git hook, the git commands of the tests would write to the repository of the hook
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+    signal.signal(signal.SIGINT, signal.default_int_handler)  # a script that starts the tests with & leaves Ctrl-C ignored, here and in what they run
+
 
 def tool(name, *args, cwd=None, env=None):
     return subprocess.run([sys.executable, str(BIN / name), *map(str, args)], capture_output=True, text=True, cwd=cwd, env={**os.environ, **(env or {})}, timeout=120)
@@ -22,6 +27,10 @@ def load(name):
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(mod)
     return mod
+
+
+# Ends every number that a test looks for in ps, so two runs of these tests on one machine do not see each other.
+RUN = "%05d" % (os.getpid() % 100000)
 
 
 def running(text):
@@ -206,7 +215,7 @@ class MutateCheck(unittest.TestCase):
         before = set(glob.glob(tempfile.gettempdir() + "/mutate-*"))
         d = self.project(self.GOOD)
         cfg = json.loads((d / "m.json").read_text())
-        cfg["command"] = "python3 -m unittest discover -s tests && if grep -q SLOWMARK src/calc.py; then sleep 3142 & sleep 3142; fi"
+        cfg["command"] = "python3 -m unittest discover -s tests && if grep -q SLOWMARK src/calc.py; then sleep 3142.%s & sleep 3142.%s; fi" % (RUN, RUN)
         cfg["timeout"] = 3
         cfg["mutants"] = [{"name": "slow", "file": "src/calc.py", "find": "a + b", "replace": "a + b  # SLOWMARK"}]
         (d / "m.json").write_text(json.dumps(cfg))
@@ -214,7 +223,7 @@ class MutateCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout); self.assertIn("KILLED", r.stdout)
         self.assertEqual(set(glob.glob(tempfile.gettempdir() + "/mutate-*")), before)
         ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
-        self.assertNotIn("sleep 3142", ps)
+        self.assertNotIn("sleep 3142." + RUN, ps)
 
     def test_bad_config(self):
         bad = Path(tempfile.mkdtemp()) / "x.json"; bad.write_text("{}")
@@ -284,12 +293,22 @@ class MutateCheck(unittest.TestCase):
                 r = tool("mutate-check", d / "m.json")
                 self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("1 killed", r.stdout)
 
+    def test_git_in_the_tests_does_not_reach_the_repository_of_a_hook(self):
+        d = self.project(self.GOOD); repo = Path(tempfile.mkdtemp())
+        g = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, text=True).stdout
+        g("init", "-q"); g("commit", "-q", "--allow-empty", "-m", "base")
+        cfg = json.loads((d / "m.json").read_text())
+        cfg["command"] = "git init -q . && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m tests && " + cfg["command"]
+        (d / "m.json").write_text(json.dumps(cfg))
+        r = tool("mutate-check", d / "m.json", env={"GIT_DIR": str(repo / ".git"), "GIT_INDEX_FILE": str(repo / ".git" / "index")})  # as git does for a hook in a worktree
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertEqual(g("log", "--format=%s"), "base\n")
+
     def test_command_is_ended_when_the_wait_fails(self):
         m = load("mutate-check")
         with mock.patch.object(m.subprocess.Popen, "wait", side_effect=[RuntimeError("wait failed"), 0]):
             with self.assertRaises(RuntimeError):
-                m.run_command("exec sleep 30.3146", ".", 5)
-        self.assertFalse(running("sleep 30.3146"))
+                m.run_command("exec sleep 30.3146" + RUN, ".", 5)
+        self.assertFalse(running("sleep 30.3146" + RUN))
 
     def test_nonexistent_cwd_is_a_setup_error_not_a_crash(self):
         d = Path(tempfile.mkdtemp())
@@ -331,6 +350,32 @@ class AffectedTests(unittest.TestCase):
     def test_direct_and_transitive_dependents(self):
         self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py"])
         self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_what_a_conftest_imports_affects_the_tests_below_it(self):
+        write(self.d, {"tests/web/conftest.py": "from pkg.util import *\npytest_plugins = ['tests.fix.db', 'pytester']\n", "tests/fix/db.py": "import pkg.other\n",
+                       "tests/web/test_page.py": "def test_page(client): client.get('/')\n", "tests/web/deep/test_form.py": "", "tests/webs/test_near.py": ""})
+        below = ["tests/web/deep/test_form.py", "tests/web/test_page.py"]
+        self.assertEqual(self.pick("pkg/core.py"), ["tests/test_core.py", "tests/test_util.py", *below])
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py", *below])
+        write(self.d, {"conftest.py": "import pkg.core\n"})
+        self.assertEqual(self.pick("pkg/core.py"), self.pick("--list-all"))
+
+    def test_every_way_to_write_pytest_plugins(self):
+        write(self.d, {"tests/web/test_page.py": "", "tests/fix/db.py": "import pkg.other\n"})
+        for line in ("pytest_plugins = 'tests.fix.db'", "pytest_plugins = 'pytester,tests.fix.db'", "pytest_plugins = ('tests.fix.db',)",
+                     "pytest_plugins: list[str] = ['tests.fix.db']", "pytest_plugins = []\npytest_plugins += ['tests.fix.db']"):
+            with self.subTest(line=line):
+                write(self.d, {"tests/web/conftest.py": line + "\n"})
+                self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py", "tests/web/test_page.py"])
+        write(self.d, {"tests/web/conftest.py": "pytest_plugins: list[str]\n"})
+        self.assertEqual(self.pick("pkg/other.py"), ["tests/test_other.py"])
+
+    def test_the_init_of_the_folders_above_a_test_counts(self):
+        write(self.d, {"checks/__init__.py": "import pkg.other\n", "checks/in/__init__.py": "", "checks/in/test_a.py": "", "checks/out/test_b.py": "", "checks/test_c.py": ""})
+        self.assertEqual(self.pick("pkg/other.py"), ["checks/in/test_a.py", "checks/out/test_b.py", "checks/test_c.py", "tests/test_other.py"])
+        write(self.d, {"pkg/__init__.py": "from .util import core\n", "pkg/test_in.py": ""})
+        r = tool("affected-tests", "--root", self.d / "pkg", self.d / "pkg/core.py")
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["test_in.py"]), r.stderr)  # --root is a package
 
     @unittest.skipIf(os.name == "nt", "needs symbolic links")
     def test_a_link_inside_a_linked_root_is_inside(self):
@@ -548,6 +593,41 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 3); self.assertIn("omitted", r.stdout); self.assertIn("exit=3", r.stdout)
         self.assertIn("500", log.read_text())
 
+    def test_a_log_that_the_command_uses_is_refused_and_kept(self):
+        d = Path(tempfile.mkdtemp()); script = d / "task.sh"; data = d / "data.txt"; ran = d / "ran"
+        text = f"#!/bin/sh\ntouch '{ran}'\n"; script.write_text(text); script.chmod(0o755); data.write_text("keep me\n")
+        (d / "sym.txt").symlink_to(data); os.link(data, d / "hard.txt"); (d / "bin").mkdir(); os.link(data, d / "bin" / "plain")
+        cases = [("task.sh", ["./task.sh"]), ("./task.sh", [script]), (script, ["sh", "task.sh"]), ("task.sh", ["task.sh"]),
+                 ("data.txt", ["./task.sh", data]), ("sym.txt", ["./task.sh", "data.txt"]), ("data.txt", ["./task.sh", "x", "sym.txt"]),
+                 ("hard.txt", ["./task.sh", "data.txt"]), ("data.txt", ["./task.sh", "--input=./data.txt"]), ("data.txt", ["./task.sh", "in=hard.txt"]),
+                 ("data.txt", ["data.txt"]), ("bin/plain", ["plain"])]  # these two cannot start: not executable
+        if (d / "DATA.TXT").exists():  # a disk that takes both cases for the same name, as on most Macs
+            cases.append(("DATA.TXT", ["./task.sh", "data.txt"]))
+        def check(log, command, path=f"{d}{os.pathsep}{d / 'bin'}{os.pathsep}{os.environ['PATH']}", **kw):
+            r = subprocess.run([sys.executable, str(BIN / "tree-bounded-run"), "--log", str(log), "--", *map(str, command)], cwd=d, capture_output=True, text=True,
+                               env={**os.environ, "PATH": path}, **kw)
+            self.assertEqual((script.read_text(), data.read_text()), (text, "keep me\n"), "a file of the user was emptied")
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr); self.assertIn("same file", r.stderr); self.assertFalse(ran.exists())
+        for log, command in cases:
+            with self.subTest(log=str(log), command=list(map(str, command))):
+                script.write_text(text); data.write_text("keep me\n")
+                check(log, command)
+        with self.subTest("a script named without ./ and outside PATH"):
+            script.write_text(text); data.write_text("keep me\n")
+            check("task.sh", ["task.sh"], path=os.environ["PATH"])
+        with self.subTest("standard input"), open(data) as fh:
+            script.write_text(text)
+            check("data.txt", ["./task.sh"], stdin=fh)
+
+    def test_a_log_that_exists_and_the_command_does_not_use_is_written_again(self):
+        d = Path(tempfile.mkdtemp()); (d / "o.log").write_text("old\n" * 9); (d / "echo").write_text("not the command\n")
+        for log, command in (("o.log", ["echo", "new"]), ("echo", ["echo", "new"]), ("/dev/null", ["cat", "/dev/null"])):
+            with self.subTest(log):
+                r = subprocess.run([sys.executable, str(BIN / "tree-bounded-run"), "--log", log, "--", *command], cwd=d, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if log != "/dev/null":
+                    self.assertEqual((d / log).read_text(), "new\n")
+
     def test_tail_zero_shows_no_output_and_negative_tail_is_usage_error(self):
         log = Path(tempfile.mkdtemp()) / "o.log"
         r = self.run_tbr("--log", log, "--tail", "0", "--", "sh", "-c", "echo hidden-line")
@@ -563,13 +643,13 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertNotIn("omitted", r.stdout); self.assertTrue(r.stdout.startswith("1\n2\n"), r.stdout[:40])
 
     def test_timeout_kills_the_tree(self):
-        r = self.run_tbr("--timeout", "1", "--", "sh", "-c", "sleep 3141 & sleep 3141")
+        r = self.run_tbr("--timeout", "1", "--", "sh", "-c", "sleep 3141.%s & sleep 3141.%s" % (RUN, RUN))
         self.assertEqual(r.returncode, 124)
         ps = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
-        self.assertNotIn("sleep 3141", ps)
+        self.assertNotIn("sleep 3141." + RUN, ps)
 
     def test_kill_tree_reaches_a_child_in_its_own_group(self):
-        seconds = "30.%d" % os.getpid()  # its own mark: one left by a failed run does not count
+        seconds = "30.3151" + RUN
         code = "import subprocess; p = subprocess.Popen(['sleep', '%s'], start_new_session=True); print('ready', flush=True); p.wait()" % seconds
         with subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) as p:
             self.assertEqual(p.stdout.readline(), "ready\n")
@@ -605,15 +685,15 @@ class TreeBoundedRun(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_command_is_ended_when_it_can_no_longer_be_watched(self):
-        r = tool("tree-bounded-run", "--", "/bin/sleep", "30.3145", env={"PATH": tempfile.mkdtemp()})  # no ps there
+        r = tool("tree-bounded-run", "--", "/bin/sleep", "30.3145" + RUN, env={"PATH": tempfile.mkdtemp()})  # no ps there
         self.assertNotEqual(r.returncode, 0)
-        self.assertFalse(running("sleep 30.3145"))
+        self.assertFalse(running("sleep 30.3145" + RUN))
 
     def test_command_is_ended_when_ps_fails(self):
         d = Path(tempfile.mkdtemp()); (d / "ps").write_text("#!/bin/sh\nexit 1\n"); (d / "ps").chmod(0o755)
-        r = tool("tree-bounded-run", "--max-mem-mb", "1", "--", "/bin/sleep", "4.6171", env={"PATH": "%s:%s" % (d, os.environ["PATH"])})
+        r = tool("tree-bounded-run", "--max-mem-mb", "1", "--", "/bin/sleep", "4.6171" + RUN, env={"PATH": "%s:%s" % (d, os.environ["PATH"])})
         self.assertNotEqual(r.returncode, 0, r.stdout)  # it used to go on without a memory cap
-        self.assertFalse(running("sleep 4.6171"))
+        self.assertFalse(running("sleep 4.6171" + RUN))
 
     def signalled(self, sig, seconds, *prefix):
         """Send sig to tree-bounded-run while a command with a child of its own runs; returns its exit code."""
@@ -627,14 +707,14 @@ class TreeBoundedRun(unittest.TestCase):
         return p.wait(60)
 
     def test_a_signal_that_stops_it_ends_the_command(self):
-        for sig, seconds in ((signal.SIGTERM, "31.4171"), (signal.SIGHUP, "31.4172")):
+        for sig, seconds in ((signal.SIGTERM, "31.4171" + RUN), (signal.SIGHUP, "31.4172" + RUN)):
             with self.subTest(sig.name):
                 self.assertEqual(self.signalled(sig, seconds), 128 + sig)
                 self.assertFalse(running("sleep " + seconds))
 
     def test_a_signal_that_comes_while_popen_holds_its_lock_does_not_hang(self):
-        p = subprocess.run([sys.executable, str(BIN.parent / "tests" / "signal_at_lock.py"), str(BIN / "tree-bounded-run"), "--", "sleep", "31.4175"], timeout=20)
-        self.assertEqual(p.returncode, 143); self.assertFalse(running("sleep 31.4175"))
+        p = subprocess.run([sys.executable, str(BIN.parent / "tests" / "signal_at_lock.py"), str(BIN / "tree-bounded-run"), "--", "sleep", "31.4175" + RUN], timeout=20)
+        self.assertEqual(p.returncode, 143); self.assertFalse(running("sleep 31.4175" + RUN))
 
     def test_a_signal_still_ends_it_when_nobody_reads_its_output(self):
         d = Path(tempfile.mkdtemp())  # the command is over and the last write waits for a full pipe
@@ -649,14 +729,14 @@ class TreeBoundedRun(unittest.TestCase):
         for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, -signal.SIGINT)):  # Ctrl-C reaches every process of the terminal, ps too
             with self.subTest(sig.name):
                 d = Path(tempfile.mkdtemp()); (d / "ps").write_text("#!/bin/sh\ntouch '%s'\nsleep 1\nexec /bin/ps \"$@\"\n" % (d / "in-ps")); (d / "ps").chmod(0o755)
-                p = subprocess.Popen([sys.executable, str(BIN / "tree-bounded-run"), "--", "sleep", "31.4176"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                p = subprocess.Popen([sys.executable, str(BIN / "tree-bounded-run"), "--", "sleep", "31.4176" + RUN], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                                      env={**os.environ, "PATH": "%s:%s" % (d, os.environ["PATH"])}, start_new_session=True)
                 while not (d / "in-ps").exists():
                     self.assertIsNone(p.poll()); time.sleep(0.05)
                 os.killpg(p.pid, sig)
                 err = p.communicate(timeout=60)[1]
                 self.assertEqual(p.returncode, code, err); self.assertNotIn("CalledProcessError", err)
-                self.assertFalse(running("sleep 31.4176"))
+                self.assertFalse(running("sleep 31.4176" + RUN))
 
     def test_mutate_check_ends_when_popen_keeps_its_lock(self):
         m = load("mutate-check")
@@ -668,8 +748,8 @@ class TreeBoundedRun(unittest.TestCase):
 
     def test_nohup_keeps_the_command_when_the_terminal_closes(self):
         self.assertEqual(self.signalled(signal.SIGHUP, "3.4173", "nohup"), 0)
-        self.assertEqual(self.signalled(signal.SIGTERM, "31.4174", "nohup"), 143)  # only the hangup is ignored
-        self.assertFalse(running("sleep 31.4174"))
+        self.assertEqual(self.signalled(signal.SIGTERM, "31.4174" + RUN, "nohup"), 143)  # only the hangup is ignored
+        self.assertFalse(running("sleep 31.4174" + RUN))
 
     def test_memory_cap_kills_a_grandchild(self):
         code = "import time; b = bytearray(200 * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)"
