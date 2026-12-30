@@ -2,7 +2,7 @@
 
 # test-quality-kit
 
-Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python) para que una suite de pruebas sea confiable y barata de ejecutar, sobre todo cuando buena parte del código lo escriben procesos automáticos.
+Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python). Comprueban si tus pruebas detectan un fallo, corren solo las pruebas a las que afecta un cambio, ponen tope a la memoria de un comando y guardan las tareas que un proceso no pudo cerrar.
 
 | Herramienta | Qué hace |
 | --- | --- |
@@ -13,7 +13,7 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | [`tools/leaky-tests`](tools/leaky-tests) | Para paquetes de [Blood](https://github.com/anomalyco/blood): dice qué prueba dejó un proceso encendido. Escrita en Blood, se compila aparte de las cuatro de Python. |
 | [`tools/lint-allow`](tools/lint-allow) | Para paquetes de [Blood](https://github.com/anomalyco/blood): permite un aviso de `blood lint` en un solo sitio y con su motivo, y avisa de los permisos que ya no tapan nada. Escrita en Blood. |
 
-> **Si usas de la v0.1.0 a la v0.3.0, puedes perder un archivo:** `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando. Si tu comando lee ese mismo archivo, como en `tree-bounded-run --log datos.txt -- sort datos.txt`, pierdes lo que tenía. Desde la v0.4.0 sale con 2, sin arrancar nada, si ese archivo es el comando, uno de sus argumentos o su entrada estándar. No ve el que va dentro de `sh -c '…'`, de un guion, de `@archivo` o de una carpeta, y lo sigue vaciando: pon en `--log` un archivo nuevo.
+> **`tree-bounded-run` puede vaciar un archivo que tu comando lee.** Actualiza si usas de la v0.1.0 a la v0.3.0. Las versiones nuevas aún lo vacían si solo se nombra dentro de `sh -c '…'`, de un guion, de `@archivo` o de una carpeta: pon en `--log` un archivo nuevo. Mira [el archivo que puedes perder](#el-archivo-que-puedes-perder).
 
 ## Pruébalo con una sola orden
 
@@ -86,10 +86,19 @@ La comprobación falla si tus pruebas siguen pasando al cambiar `>= 18` por `> 1
 - Cada pasada puede durar 120 segundos. Un cambio que pasa del límite cuenta como `KILLED`. Las pasadas sin cambios pueden construir todos los archivos que listas, no solo uno. Si tus pruebas o tu construcción tardan más, añade `"timeout": 600` a `mutants.json`.
 - Para otro nombre de archivo, añade `with: {config: ci/mutants.json}`. Si está en una subcarpeta, como aquí, di en él dónde está la raíz del proyecto: `"cwd": ".."`.
 
+## El archivo que puedes perder
+
+- `tree-bounded-run` vacía el archivo de `--log` antes de arrancar tu comando, en todas las versiones. De la v0.1.0 a la v0.3.0 no comprueba si tu comando lo usa.
+- Si tu comando lee ese mismo archivo, como en `tree-bounded-run --log datos.txt -- sort datos.txt`, pierdes lo que tenía.
+- Desde la v0.4.0 sale con 2, sin arrancar nada, si ese archivo es el comando, uno de sus argumentos o su entrada estándar.
+- No ve el que va dentro de `sh -c '…'`, de un guion, de `@archivo` o de una carpeta, y lo sigue vaciando: pon en `--log` un archivo nuevo.
+
 ## Límites
 
 - `mutate-check` aplica exactamente los reemplazos de texto que listes; no genera mutantes por ti. Copia el proyecto, así que los árboles grandes son lentos. Las copias, también las de las pasadas sin cambios, van sin `.git`, `node_modules`, `.venv` ni `venv`: si tus pruebas necesitan algo de eso, créalo dentro de la orden, como en `npm ci && npm test`. Después de cada pasada termina lo que la orden dejó corriendo, pero no un proceso que se fue a su propia sesión (`setsid`).
-- `affected-tests` usa un grafo **estático**, y cuenta lo que se carga antes de cada archivo de prueba: el `conftest.py` y el `__init__.py` de su carpeta y de las de encima, y los módulos de `pytest_plugins`, si están escritos como texto con `=` o `+=`; una variable, `.append` o `.extend` no se ven. Los que quedan por encima de `--root` no se ven. Los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI. Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas: en cualquier parte del repositorio con `--since`, pero solo dentro de `--root` si nombras los archivos.
+- `affected-tests` usa un grafo **estático**, y cuenta lo que se carga antes de cada archivo de prueba: el `conftest.py` y el `__init__.py` de su carpeta y de las de encima, y los módulos de `pytest_plugins`, si están escritos como texto con `=` o `+=`; una variable, `.append` o `.extend` no se ven.
+- Los `conftest.py` e `__init__.py` que quedan por encima de `--root` no se ven. Los imports dinámicos, los plugins y los archivos de datos son invisibles, así que mantén una ejecución completa en CI.
+- Los cambios en `conftest.py`, `pyproject.toml`, `requirements*.txt` y similares seleccionan todas las pruebas: en cualquier parte del repositorio con `--since`, pero solo dentro de `--root` si nombras los archivos.
 - `tree-bounded-run` mide la memoria cada `--poll` segundos y puede perder un pico más corto; la memoria residente cuenta las páginas compartidas una vez por proceso. No cuenta la memoria que el sistema ha comprimido (macOS lo hace con los procesos quietos) o pasado a swap, así que una orden puede usar más de `--max-mem-mb` sin que la corte.
 - `impossible-log` limpia formas conocidas de secretos y rechaza las entradas que aún parecen uno, pero no puede garantizar que no quede texto sensible: revisa las entradas antes de compartirlas.
 - Una contraseña hecha solo de palabras en minúscula que empieza por disk, task, risk, desk o mask, como `desk-lamp-orange-river`, queda a la vista salvo que algo en la misma línea, como mucho 200 caracteres antes, la señale como contraseña (`password`, `token`, `=`, `:`, `-p`, un usuario en una URL). La v0.1.0 la tapaba. Para taparla, escribe `password=` justo delante, o quítala.

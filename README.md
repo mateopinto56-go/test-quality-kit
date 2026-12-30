@@ -2,7 +2,7 @@ English | [Español](README.es.md)
 
 # test-quality-kit
 
-Four small, dependency-free tools (Python standard library) that make a test suite trustworthy and cheap to run, especially when much of the code is written by automated workers.
+Four small tools with no dependencies (Python standard library). They check whether your tests catch a bug, run only the tests that a change affects, cap the memory of a command, and keep a log of the tasks that a worker could not finish.
 
 | Tool | What it does |
 | --- | --- |
@@ -13,7 +13,7 @@ Four small, dependency-free tools (Python standard library) that make a test sui
 | [`tools/leaky-tests`](tools/leaky-tests) | For [Blood](https://github.com/anomalyco/blood) packages: names the test that left a process running. Written in Blood, built apart from the four Python tools. |
 | [`tools/lint-allow`](tools/lint-allow) | For [Blood](https://github.com/anomalyco/blood) packages: allows a `blood lint` finding in one place, with a reason, and reports entries that no longer hide anything. Written in Blood. |
 
-> **If you use v0.1.0 to v0.3.0, you can lose a file:** `tree-bounded-run` empties the `--log` file before your command starts. If your command reads that same file, as in `tree-bounded-run --log data.txt -- sort data.txt`, what was in it is lost. Since v0.4.0 it exits with 2, and runs nothing, if that file is the command, one of its arguments or its standard input. It does not see a file named inside `sh -c '…'`, a script, `@file` or a folder, and still empties it: give `--log` a new file.
+> **`tree-bounded-run` can empty a file that your command reads.** Update if you use v0.1.0 to v0.3.0. Newer versions still empty it if it is only named inside `sh -c '…'`, a script, `@file` or a folder: give `--log` a new file. See [the file you can lose](#the-file-you-can-lose).
 
 ## Try it with one command
 
@@ -86,10 +86,19 @@ The job fails if your tests still pass with `>= 18` changed to `> 18`: nobody ch
 - Each run may take 120 seconds. A change that goes past the limit counts as `KILLED`. The runs without changes may build all the files you list, not only one. For slower tests or builds, add `"timeout": 600` to `mutants.json`.
 - For another file name, add `with: {config: ci/mutants.json}`. If it is in a subfolder, as here, say in it where the top of the project is: `"cwd": ".."`.
 
+## The file you can lose
+
+- `tree-bounded-run` empties the `--log` file before your command starts, in every version. v0.1.0 to v0.3.0 do not check whether your command uses it.
+- If your command reads that same file, as in `tree-bounded-run --log data.txt -- sort data.txt`, what was in it is lost.
+- Since v0.4.0 it exits with 2, and runs nothing, if that file is the command, one of its arguments or its standard input.
+- It does not see a file named inside `sh -c '…'`, a script, `@file` or a folder, and still empties it: give `--log` a new file.
+
 ## Limits
 
 - `mutate-check` applies the exact text replacements you list; it does not generate mutants for you. It copies the project, so large trees are slow. The copies, also those for the runs without changes, leave out `.git`, `node_modules`, `.venv` and `venv`: if your tests need one, create it inside the command, as in `npm ci && npm test`. After each run it ends what the command left running, but not a process that moved to its own session (`setsid`).
-- `affected-tests` is a **static** graph, and it counts what loads before a test file: the `conftest.py` and the `__init__.py` of its folder and of those above, and the modules in `pytest_plugins`, if they are written as text with `=` or `+=`; a variable, `.append` or `.extend` is not seen. Those above `--root` are not seen. Dynamic imports, plugins and data files are invisible, so keep a full run in CI. Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
+- `affected-tests` is a **static** graph, and it counts what loads before a test file: the `conftest.py` and the `__init__.py` of its folder and of those above, and the modules in `pytest_plugins`, if they are written as text with `=` or `+=`; a variable, `.append` or `.extend` is not seen.
+- The `conftest.py` and `__init__.py` files above `--root` are not seen. Dynamic imports, plugins and data files are invisible, so keep a full run in CI.
+- Changes to `conftest.py`, `pyproject.toml`, `requirements*.txt` and similar select all tests: anywhere in the repository with `--since`, but only inside `--root` if you name the files.
 - `tree-bounded-run` samples memory every `--poll` seconds and can miss a shorter spike; RSS counts shared pages once per process. Memory that the system has compressed (macOS does it with idle processes) or moved to swap is not counted, so a command can use more than `--max-mem-mb` without being stopped.
 - `impossible-log` scrubs known secret shapes and refuses entries that still look like a secret, but it cannot guarantee that no sensitive text remains: review entries before sharing them.
 - A password made only of lowercase words that starts with disk, task, risk, desk or mask, such as `desk-lamp-orange-river`, stays in sight unless something on the same line, at most 200 characters before it, marks it as a password (`password`, `token`, `=`, `:`, `-p`, a user in a URL). v0.1.0 hid it. To hide it, write `password=` right before it, or remove it.
