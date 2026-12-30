@@ -23,7 +23,7 @@ uv run -q --script https://raw.githubusercontent.com/mateopinto56-go/test-qualit
 
 La orden de Python pide unos 300 MB; `tree-bounded-run` la detiene por pasar del tope de 100 MB y sale con 125. Necesitas [uv](https://docs.astral.sh/uv/); no hay que clonar nada.
 
-![Terminal: tree-bounded-run detiene una orden que pasa de 100 MB, salida 125](docs/demo.gif)
+![Terminal: tree-bounded-run detiene una orden que pasa de 100 MB: exit=125 peak=299MB](docs/demo.gif)
 
 ## Instalación
 
