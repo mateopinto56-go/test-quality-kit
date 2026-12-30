@@ -11,7 +11,8 @@ export PAGES_SOURCE_URL="$source_url"
 test ! -e _site || { echo '_site already exists; remove it before building'; exit 1; }
 mkdir _site
 pandoc README.md --from=gfm-raw_html --to=html5 --standalone \
-  --lua-filter=scripts/pages-links.lua --template=scripts/pages.html --metadata pagetitle="$(basename "$PWD")" \
+  --lua-filter=scripts/pages-links.lua --template=scripts/pages.html --metadata pagetitle="test-quality-kit: check that your tests catch bugs" \
+  --metadata canonical="https://mateopinto56-go.github.io/${source_url##*/}/" --metadata description="Mutation testing for any test command, on a copy of your project. Also: run only the Python tests that a change affects, and limit the memory and time of a run." \
   --output=_site/index.html
 test -s _site/index.html
 # Output checks: _site contains only index.html (a regular file), with no active tags.
@@ -19,3 +20,5 @@ test "$(find _site -mindepth 1 | wc -l | tr -d ' ')" = 1
 test -f _site/index.html -a ! -L _site/index.html
 if grep -Eiq '<(script|iframe|object|embed)|<[a-z][^>]* on[a-z]+=' _site/index.html; then echo 'Active HTML in the output'; exit 1; fi
 grep -q '<main>' _site/index.html
+# Our own page passes our own check, or it is not published.
+npx -y --allow-git=root github:mateopinto56-go/web-release-gates#v0.8.0 _site
