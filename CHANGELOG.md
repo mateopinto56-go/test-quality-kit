@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.4.0
+## [v0.4.0](https://github.com/mateopinto56-go/test-quality-kit/releases/tag/v0.4.0) - 2026-12-30
 
 ### Added
 
@@ -20,7 +20,7 @@
 
 `mutate-check` in a git hook of a worktree: git commands in your tests went to your repository and not to the one that the test had made, so a test that commits added its commits to your branch. Git tells its hooks where the repository is with variables such as `GIT_DIR`; now they are not passed on.
 
-## v0.3.0
+## [v0.3.0](https://github.com/mateopinto56-go/test-quality-kit/releases/tag/v0.3.0) - 2026-12-29
 
 ### Added
 
@@ -34,7 +34,7 @@ If the first run, without changes, goes past the time limit, `mutate-check` now 
 
 `affected-tests` on a disk that ignores capitals, as on most Macs: if a changed file and `--root` wrote the same folder with different capitals (`proj` and `Proj`), the file counted as outside, no test was selected and the exit code was 0. Now it is the same folder.
 
-## v0.2.1
+## [v0.2.1](https://github.com/mateopinto56-go/test-quality-kit/releases/tag/v0.2.1) - 2026-12-25
 
 ### Fixed
 
@@ -49,7 +49,7 @@ Also fixed:
 - A server or another process that the command leaves running is now ended after each run. Before, it could answer the next one with the files of an earlier copy.
 - A project that cannot be copied, a file that is not text and a malformed config ended with exit code 1, the code for a survivor. Now they end with 2.
 
-## v0.2.0
+## [v0.2.0](https://github.com/mateopinto56-go/test-quality-kit/releases/tag/v0.2.0) - 2026-12-23
 
 ### Fixed
 
