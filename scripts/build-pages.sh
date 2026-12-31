@@ -19,6 +19,8 @@ test -s _site/index.html
 # Output checks: _site contains only index.html (a regular file), with no active tags.
 test "$(find _site -mindepth 1 | wc -l | tr -d ' ')" = 1
 test -f _site/index.html -a ! -L _site/index.html
+# Long commands scroll sideways: with the keyboard too.
+perl -pi -e 's/<pre(?=[\s>])/<pre tabindex="0"/g' _site/index.html
 if grep -Eiq '<(script|iframe|object|embed)|<[a-z][^>]* on[a-z]+=' _site/index.html; then echo 'Active HTML in the output'; exit 1; fi
 grep -q '<main>' _site/index.html
 # Our own page passes our own check, or it is not published.
