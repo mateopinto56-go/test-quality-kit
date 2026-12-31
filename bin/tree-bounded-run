@@ -107,9 +107,13 @@ def main(argv=None):
     else:
         fd, log = tempfile.mkstemp(prefix="tree-bounded-run-", suffix=".log")
         os.close(fd)
+    try:
+        fh = open(log, "wb")
+    except OSError as e:
+        ap.error(f"--log {log} cannot be written: {e.strerror}")
     start, peak, code = time.time(), 0.0, None
     launch_error = None
-    with open(log, "wb") as fh:
+    with fh:
         stopped, before = [], {}  # the handler only takes note: an exception inside Popen.wait can leave its lock taken, and then it waits forever
         for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             if signal.getsignal(s) != signal.SIG_IGN:  # nohup

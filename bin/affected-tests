@@ -139,6 +139,17 @@ def same_folder(path, root):
     return next((p for p in (path.parents if os.path.islink(path) else (path, *path.parents)) if os.path.exists(p) and os.path.samefile(p, root)), None)
 
 
+def in_git(root, path):
+    """True if Git knows this path: a file that was deleted is a change too."""
+    for command in (["ls-files", "--"], ["log", "-1", "--format=%h", "--"]):
+        try:
+            if subprocess.run(["git", "--literal-pathspecs", "-C", root, *command, os.path.abspath(path)], capture_output=True).stdout:
+                return True
+        except OSError:  # there is no git here
+            return False
+    return False
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     run_cmd = None
@@ -165,6 +176,7 @@ def main(argv=None):
             ap.error("give changed files or --since REF")
         changed = []
         for name in a.files:
+            before = len(changed)
             paths, found = [os.path.join(root, name), name], False  # nothing tells which of the two folders it is relative to, so look in both
             there = [p for p in paths if os.path.lexists(p)] or paths
             for path in paths:
@@ -177,6 +189,8 @@ def main(argv=None):
                     found = found or path in there
                     if path in there or (name.endswith(".py") and candidate.name != "conftest.py"):  # it exists in the other folder: here it may be a deleted module
                         changed.append(str(candidate.relative_to(top)))
+            if found and not any(os.path.lexists(p) or in_git(root, p) for p in paths) and not select(root, changed[before:], a.all_on):
+                print(f"warning: no such file, nor in the history of Git: {name}", file=sys.stderr)
             if not found:
                 note = "; it does not select all tests (with --since it would, if it is in this repository)" if any(fnmatch.fnmatch(os.path.basename(name), g) for g in a.all_on) else ""
                 print(f"warning: changed file is outside --root: {name}{note}", file=sys.stderr)

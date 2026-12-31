@@ -10,8 +10,8 @@ Cuatro herramientas pequeñas y sin dependencias (biblioteca estándar de Python
 | `bin/affected-tests` | Elige solo los archivos de prueba de Python que dependen de lo que cambió (grafo estático de imports, `--since REF_GIT`) y puede ejecutarlos. |
 | `bin/tree-bounded-run` | Ejecuta un comando con tope de memoria sobre **todo su árbol de procesos**, límite de tiempo y salida acotada; la salida completa va a un registro. |
 | `bin/impossible-log` | Registro solo-añadir de tareas que un proceso no pudo cerrar (encargo literal, commit de partida, comprobación fallida y los últimos 4000 caracteres de su salida) con limpieza de secretos, para repetirlas con un modelo o herramienta mejor. |
-| [`tools/leaky-tests`](tools/leaky-tests) | Para paquetes de [Blood](https://github.com/anomalyco/blood): dice qué prueba dejó un proceso encendido. Escrita en Blood, se compila aparte de las cuatro de Python. |
-| [`tools/lint-allow`](tools/lint-allow) | Para paquetes de [Blood](https://github.com/anomalyco/blood): permite un aviso de `blood lint` en un solo sitio y con su motivo, y avisa de los permisos que ya no tapan nada. Escrita en Blood. |
+| [`tools/leaky-tests`](tools/leaky-tests) (en inglés) | Para paquetes de [Blood](https://github.com/anomalyco/blood): dice qué prueba dejó un proceso encendido. Escrita en Blood, se compila aparte de las cuatro de Python. |
+| [`tools/lint-allow`](tools/lint-allow) (en inglés) | Para paquetes de [Blood](https://github.com/anomalyco/blood): permite un aviso de `blood lint` en un solo sitio y con su motivo, y avisa de los permisos que ya no tapan nada. Escrita en Blood. |
 
 > **`tree-bounded-run` puede vaciar un archivo que tu comando lee.** Actualiza si usas de la v0.1.0 a la v0.3.0. Las versiones nuevas aún lo vacían si solo se nombra dentro de `sh -c '…'`, de un guion, de `@archivo` o de una carpeta: pon en `--log` un archivo nuevo. Mira [el archivo que puedes perder](#el-archivo-que-puedes-perder).
 

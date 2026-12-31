@@ -582,6 +582,19 @@ class AffectedTests(unittest.TestCase):
         r = tool("affected-tests", "--root", self.d, "../gone.py", cwd=self.d)
         self.assertEqual((r.returncode, r.stdout), (0, "")); self.assertIn("warning: changed file is outside --root: ../gone.py", r.stderr)
 
+    def test_a_changed_file_that_git_does_not_know_gives_a_warning(self):
+        d = Path(tempfile.mkdtemp())
+        write(d, {"gone.py": "x = 1\n", "staged.py": "x = 1\n", "test_gone.py": "import gone, staged\n"})
+        for command in (["init", "-q"], ["add", "gone.py"], ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "one"], ["add", "staged.py"]):
+            subprocess.run(["git", *command], cwd=d, check=True, capture_output=True)
+        for name in ("gone.py", "staged.py"):
+            os.unlink(d / name)
+            r = tool("affected-tests", name, cwd=d)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "test_gone.py\n", ""), name)
+        for names, chosen in ((["folder/typo.py"], ""), (["gone.py", "folder/typo.py"], "test_gone.py\n")):
+            r = tool("affected-tests", *names, cwd=d)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, chosen, "warning: no such file, nor in the history of Git: folder/typo.py\n"))
+
 
 class TreeBoundedRun(unittest.TestCase):
     def run_tbr(self, *args):
@@ -800,6 +813,14 @@ class TreeBoundedRun(unittest.TestCase):
         table = {1: (0, 100), 2: (1, 2048), 3: (2, 2048), 4: (0, 999)}
         self.assertEqual(sorted(m.tree_of(1, table)), [1, 2, 3])
         self.assertAlmostEqual(m.tree_rss_mb(1, table), (100 + 2048 + 2048) / 1024.0)
+
+    def test_a_log_that_cannot_be_written_is_a_usage_error(self):
+        d = Path(tempfile.mkdtemp())
+        for log in (d, d / "no" / "x.log"):
+            r = self.run_tbr("--log", log, "--", "touch", d / "ran")
+            self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+            self.assertIn(f"--log {log} cannot be written: ", r.stderr); self.assertNotIn("Traceback", r.stderr)
+        self.assertFalse((d / "ran").exists())
 
 
 class ImpossibleLog(unittest.TestCase):
@@ -1122,6 +1143,11 @@ class ImpossibleLog(unittest.TestCase):
         r = tool("impossible-log", "rerun", "1", "--model", "m", "--result", r"regex \d+ in C:\new", "--file", self.log)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(r"regex \d+ in C:\new", self.log.read_text())
+
+    def test_list_of_a_log_without_entries_says_so(self):
+        log = Path(tempfile.mkdtemp()) / "log.md"; log.write_text("")
+        r = tool("impossible-log", "list", "--file", log)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "(no entries)\n", ""))
 
 
 class Regressions(unittest.TestCase):
