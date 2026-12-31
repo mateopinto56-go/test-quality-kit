@@ -238,8 +238,9 @@ def cmd_list(a):
         lock(path); check_copy(path)  # wait: another process may be in the middle of a rerun
     if not os.path.exists(path):
         print("(no log yet)"); return 0
-    for m in re.finditer(r"^## #(\d+) (.*)$", open(path).read(), re.M):
-        print("#%s %s" % (m.group(1), m.group(2)))
+    entries = re.findall(r"^## #(\d+) (.*)$", open(path).read(), re.M)
+    for entry in entries or ["(no entries)"]:
+        print(entry if isinstance(entry, str) else "#%s %s" % entry)
     return 0
 
 
